@@ -1,14 +1,16 @@
 // The price curve. Dragging the line reshapes it; dragging elsewhere moves through time.
 import type { Engine, State } from './engine';
-import { dollars } from './format';
+import { dollars, short } from './format';
 
-const PAD = { left: 56, right: 12, top: 14, bottom: 24 };
+const PAD = { left: 70, right: 12, top: 16, bottom: 26 };
 const GRAB_DISTANCE = 14; // pixels from the line that count as grabbing it
 const DRAG_START = 4; // pixels of movement before a press becomes a reshape
+const TOP_PRICE = 100_000_000; // $1,000,000, the same limit as the C++
 
 type Gesture =
   | { kind: 'none' }
   | { kind: 'scrub' }
+  | { kind: 'draw'; day: number; cents: number }
   | { kind: 'grab'; day: number; startY: number; reshaping: boolean };
 
 interface Range {
@@ -22,6 +24,9 @@ export class Chart {
   private gesture: Gesture = { kind: 'none' };
   private range: Range = { low: 0, high: 1 };
   private hover?: number;
+  tool: 'bend' | 'draw' = 'bend';
+  private zoom = 1; // extra space above and below, set with the mouse wheel
+  private pointer = { x: 0, y: 0 };
   private samsSide = false; // Sam's view: buys and sales swap, and the average is Sam's
 
   constructor(
@@ -33,6 +38,11 @@ export class Chart {
     canvas.addEventListener('pointermove', (e) => this.move(e));
     canvas.addEventListener('pointerup', () => this.up());
     canvas.addEventListener('pointercancel', () => this.up());
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      this.zoom = Math.min(200, Math.max(1, this.zoom * Math.exp(e.deltaY * 0.0015)));
+      this.draw();
+    });
     canvas.addEventListener('pointerleave', () => {
       this.hover = undefined;
       this.draw();
@@ -77,32 +87,86 @@ export class Chart {
     return day <= this.lastShown(this.state!) && Math.abs(y - this.y(this.state!.prices[day])) <= GRAB_DISTANCE;
   }
 
+  // True while the curve itself is being changed.
+  private editing() {
+    return this.gesture.kind === 'draw' || (this.gesture.kind === 'grab' && this.gesture.reshaping);
+  }
+
+  // Holding the pointer past the top or bottom keeps stretching the scale, faster
+  // the further past it is, so there is no ceiling to run into.
+  private lastFrame = 0;
+  private stretch = (now: number) => {
+    if (this.gesture.kind === 'none') return;
+    // Measured in seconds, so it climbs at the same speed on every screen.
+    const seconds = Math.min(0.1, (now - (this.lastFrame || now)) / 1000);
+    this.lastFrame = now;
+    if (this.editing()) {
+      const above = PAD.top - this.pointer.y;
+      const below = this.pointer.y - (this.canvas.clientHeight - PAD.bottom);
+      const span = this.range.high - this.range.low;
+      if (above > 0 && this.range.high < TOP_PRICE) {
+        this.range.high = Math.min(TOP_PRICE, this.range.high + span * (Math.exp(Math.min(4, above / 20) * seconds) - 1));
+        this.apply();
+      } else if (below > 0 && this.range.low > 0) {
+        this.range.low = Math.max(0, this.range.low - span * (Math.exp(Math.min(4, below / 20) * seconds) - 1));
+        this.apply();
+      }
+    }
+    requestAnimationFrame(this.stretch);
+  };
+
+  // Sends the price under the pointer to the C++.
+  private apply() {
+    const g = this.gesture;
+    const cents = Math.min(TOP_PRICE, Math.max(100, this.centsAt(this.pointer.y)));
+    if (g.kind === 'grab') {
+      this.engine.dragPrice(g.day, cents, this.radius());
+    } else if (g.kind === 'draw') {
+      const day = this.dayAt(this.pointer.x);
+      this.engine.paint(g.day, g.cents, day, cents);
+      g.day = day;
+      g.cents = cents;
+    }
+  }
+
   private down(e: PointerEvent) {
     if (!this.state || e.button !== 0) return;
     this.canvas.setPointerCapture(e.pointerId);
-    if (this.onLine(e.offsetX, e.offsetY)) {
+    this.pointer = { x: e.offsetX, y: e.offsetY };
+    const onAxis = e.offsetY > this.canvas.clientHeight - PAD.bottom; // the strip under the plot
+    if (this.tool === 'draw' && !onAxis) {
+      const cents = Math.min(TOP_PRICE, Math.max(100, this.centsAt(e.offsetY)));
+      this.gesture = { kind: 'draw', day: this.dayAt(e.offsetX), cents };
+      this.apply();
+    } else if (this.tool === 'bend' && this.onLine(e.offsetX, e.offsetY)) {
       this.gesture = { kind: 'grab', day: this.dayAt(e.offsetX), startY: e.offsetY, reshaping: false };
     } else {
       this.gesture = { kind: 'scrub' };
       this.engine.setDay(this.dayAt(e.offsetX));
     }
+    this.lastFrame = 0;
+    requestAnimationFrame(this.stretch);
   }
 
   private move(e: PointerEvent) {
     if (!this.state) return;
+    this.pointer = { x: e.offsetX, y: e.offsetY };
     const g = this.gesture;
     if (g.kind === 'scrub') {
       this.engine.setDay(this.dayAt(e.offsetX));
+    } else if (g.kind === 'draw') {
+      this.apply();
     } else if (g.kind === 'grab') {
       if (!g.reshaping && Math.abs(e.offsetY - g.startY) < DRAG_START) return;
       if (!g.reshaping) {
         g.reshaping = true;
         this.engine.beginDrag();
       }
-      this.engine.dragPrice(g.day, this.centsAt(e.offsetY), this.radius());
+      this.apply();
     } else {
       this.hover = this.dayAt(e.offsetX);
-      this.canvas.style.cursor = this.onLine(e.offsetX, e.offsetY) ? 'ns-resize' : 'ew-resize';
+      this.canvas.style.cursor = this.tool === 'draw' ? 'crosshair'
+        : this.onLine(e.offsetX, e.offsetY) ? 'ns-resize' : 'ew-resize';
       this.draw();
     }
   }
@@ -110,13 +174,20 @@ export class Chart {
   private up() {
     const g = this.gesture;
     this.gesture = { kind: 'none' };
-    if (g.kind !== 'grab') return;
-    if (g.reshaping) {
-      this.engine.endDrag();
+    if (g.kind === 'draw') {
       this.draw(); // fit the scale to the new curve
-    } else {
-      this.engine.setDay(g.day); // a click on the line, not a drag
+    } else if (g.kind === 'grab') {
+      if (g.reshaping) {
+        this.engine.endDrag();
+        this.draw();
+      } else {
+        this.engine.setDay(g.day); // a click on the line, not a drag
+      }
     }
+  }
+
+  redraw() {
+    this.draw();
   }
 
   private draw() {
@@ -129,14 +200,18 @@ export class Chart {
     this.canvas.height = height * ratio;
     const ctx = this.canvas.getContext('2d')!;
     ctx.scale(ratio, ratio);
+    const style = getComputedStyle(this.canvas);
+    const colour = (name: string) => style.getPropertyValue(name).trim();
+    const ink = colour('--ink');
+    const muted = colour('--muted');
 
     const last = this.lastShown(state);
-    // Keep the scale still while reshaping, so the line stays under the pointer.
-    if (!(this.gesture.kind === 'grab' && this.gesture.reshaping)) {
+    // Keep the scale still while editing, so the line stays under the pointer.
+    if (!this.editing()) {
       const shown = state.prices.slice(0, last + 1);
       const low = Math.min(...shown);
       const high = Math.max(...shown);
-      const room = Math.max(1000, (high - low) * 0.35);
+      const room = Math.max(1000, (high - low) * 0.35) * this.zoom;
       this.range = { low: Math.max(0, low - room), high: high + room };
     }
 
@@ -145,9 +220,9 @@ export class Chart {
     for (let i = 0; i <= 3; i++) {
       const cents = this.range.low + ((this.range.high - this.range.low) * i) / 3;
       const y = this.y(cents);
-      this.line(ctx, PAD.left, y, width - PAD.right, y, '#ebe6f2', 1);
-      ctx.fillStyle = '#8d86a3';
-      ctx.fillText(`$${Math.round(cents / 100)}`, 8, y);
+      this.line(ctx, PAD.left, y, width - PAD.right, y, colour('--line'), 1);
+      ctx.fillStyle = muted;
+      ctx.fillText(short(cents), 8, y);
     }
 
     const me = state.traders[this.samsSide ? 1 : 0];
@@ -162,7 +237,7 @@ export class Chart {
       const up = state.prices[day] >= state.prices[day - 1];
       ctx.globalAlpha = day > state.day ? 0.35 : 1; // the future is faded
       this.line(ctx, this.x(day - 1), this.y(state.prices[day - 1]), this.x(day), this.y(state.prices[day]),
-        up ? '#00752c' : '#be2137', 3);
+        up ? colour('--gain') : colour('--loss'), 3);
     }
     ctx.globalAlpha = 1;
 
@@ -178,7 +253,7 @@ export class Chart {
       } else {
         const buy = (event.type === 'buy') !== this.samsSide;
         const side = buy ? 1 : -1; // buys point up from below, sales down from above
-        ctx.fillStyle = buy ? '#00752c' : '#e62937';
+        ctx.fillStyle = buy ? colour('--gain') : colour('--loss');
         ctx.beginPath();
         ctx.moveTo(x, y + 6 * side);
         ctx.lineTo(x - 8, y + 19 * side);
@@ -189,13 +264,13 @@ export class Chart {
     }
 
     const x = this.x(state.day);
-    this.line(ctx, x, PAD.top, x, height - PAD.bottom, 'rgba(62,52,90,0.5)', 2);
-    this.dot(ctx, x, this.y(state.price), 7, '#3e345a');
+    this.line(ctx, x, PAD.top, x, height - PAD.bottom, muted, 2);
+    this.dot(ctx, x, this.y(state.price), 7, ink);
 
     if (this.hover !== undefined && this.hover <= last) {
       const hx = this.x(this.hover);
-      this.dot(ctx, hx, this.y(state.prices[this.hover]), 4, '#3e345a');
-      ctx.fillStyle = '#3e345a';
+      this.dot(ctx, hx, this.y(state.prices[this.hover]), 4, ink);
+      ctx.fillStyle = ink;
       ctx.textAlign = 'center';
       ctx.fillText(dollars(state.prices[this.hover]), Math.min(width - 40, Math.max(80, hx)), height - 8);
       ctx.textAlign = 'left';

@@ -7,12 +7,15 @@
 </head>
 <body>
   <!-- The 3D world, drawn by C++. -->
-  <canvas id="canvas" tabindex="-1"></canvas>
+  <div id="stage"><canvas id="canvas" tabindex="-1"></canvas></div>
 
   <nav class="card" id="views" aria-label="Whose view">
     <button data-view="0">Overview</button>
     <button data-view="1">You</button>
     <button data-view="2">Sam</button>
+    <span class="divider"></span>
+    <button data-theme="0">Board</button>
+    <button data-theme="1">Night</button>
   </nav>
 
   <section class="card" id="trade">
@@ -27,7 +30,10 @@
       <button id="buy" class="buy">Buy</button>
       <button id="sell" class="sell">Sell</button>
     </div>
-    <div class="row"><button id="deposit" class="deposit">Add $1,000</button></div>
+    <div class="row">
+      <button id="deposit" class="deposit">Add $1,000</button>
+      <button id="depositBig" class="deposit">Add $10,000</button>
+    </div>
     <div class="row">
       <button id="undo" class="plain">Undo</button>
       <button id="reset" class="plain">Reset</button>
@@ -43,8 +49,8 @@
     <div class="row"><button id="newCurve" class="teal">Another one like this</button></div>
 
     <h2>Who starts with what</h2>
-    <label class="field">Your cash $ <input id="yourCash" type="number" min="0" max="100000" step="100"></label>
-    <label class="field">Sam's cash $ <input id="samCash" type="number" min="0" max="100000" step="100"></label>
+    <label class="field">Your cash $ <input id="yourCash" type="number" min="0" max="10000000" step="100"></label>
+    <label class="field">Sam's cash $ <input id="samCash" type="number" min="0" max="10000000" step="100"></label>
     <label class="field">Sam's shares <input id="samShares" type="number" min="0" max="200" step="1"></label>
 
     <div class="row"><button id="share" class="deposit">Copy link to this world</button></div>
@@ -59,13 +65,17 @@
   </aside>
 
   <section class="card" id="timeline">
+    <div id="grip" title="Drag to make the chart taller or shorter"></div>
     <div class="row controls">
       <button id="back" class="time">‹ Day</button>
       <button id="play" class="time">Play</button>
       <button id="forward" class="time">Day ›</button>
       <strong id="date"></strong>
       <span id="dayNumber" class="muted"></span>
+      <button id="bend" class="tool" title="Drag the line; nearby days follow">Bend</button>
+      <button id="draw" class="tool" title="Sketch any curve you like">Draw</button>
       <span class="spacer"></span>
+      <button id="expand" class="tool">Big chart</button>
       <label>Speed
         <select id="speed">
           <option value="0.5">0.5×</option>
@@ -75,12 +85,12 @@
         </select>
       </label>
       <label title="How many neighbouring days follow when you drag">
-        Smooth <input id="radius" type="range" min="0" max="10" value="4">
+        Smooth <input id="radius" type="range" min="0" max="30" value="4">
       </label>
       <label><input id="hideFuture" type="checkbox"> Hide future</label>
     </div>
-    <canvas id="chart"></canvas>
-    <p class="muted hint">Drag the line to reshape prices. Click or drag anywhere else to move through time.</p>
+    <div id="plot"><canvas id="chart"></canvas></div>
+    <p class="muted hint">Pull past the top to keep climbing · wheel to zoom the prices · click below the plot to move through time</p>
   </section>
 
   <p id="loading">Building your world…</p>

@@ -1,6 +1,7 @@
 #include "studio.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <variant>
 
 #include "raylib.h"
@@ -12,9 +13,9 @@ constexpr float kSecondsPerDay = 0.6f;
 
 // Looking across the island from behind each trader, or down on both.
 constexpr render::Viewpoint kViews[] = {
-    { 0.79f, 0.62f, 29.0f, { 0.0f, -3.4f, 0.0f } },     // overview
-    { -0.79f, 0.60f, 30.0f, { -0.5f, -3.4f, 0.5f } },   // you
-    { 2.36f, 0.60f, 30.0f, { 0.5f, -3.4f, -0.5f } },    // Sam
+    { 0.79f, 0.66f, 22.0f, { 0.3f, 0.3f, 0.3f } },     // overview
+    { -0.79f, 0.64f, 20.0f, { -2.2f, 0.3f, 2.2f } },   // you
+    { 2.36f, 0.64f, 20.0f, { 2.2f, 0.3f, -2.2f } },    // Sam
 };
 
 void animate(Studio& s, const sim::Outcome& o)
@@ -50,6 +51,7 @@ void changed(Studio& s)
 Studio::Studio()
 {
     camera.frame(kViews[0].target.y, kViews[0].distance);
+    camera.flyTo(kViews[0]);
 }
 
 void goTo(Studio& s, int day, bool mayAnimate)
@@ -81,7 +83,12 @@ void togglePlay(Studio& s)
 
 void setPerspective(Studio& s, Perspective perspective)
 {
-    s.camera.flyTo(kViews[static_cast<int>(perspective)]);
+    s.perspective = perspective;
+    render::Viewpoint view = kViews[static_cast<int>(perspective)];
+    // Step back and look higher when there is a mountain to fit in.
+    view.distance += s.framedHeight * 1.7f;
+    view.target.y += s.framedHeight * 0.45f;
+    s.camera.flyTo(view);
 }
 
 bool act(Studio& s, sim::Action action)
@@ -94,7 +101,17 @@ bool act(Studio& s, sim::Action action)
         s.timeline.undo();
         return false;
     }
-    animate(s, outcome);
+    // Deposits can join an earlier entry, so rain only what was just added.
+    if (const auto* added = std::get_if<sim::Deposit>(&action))
+    {
+        using Scene = render::ExchangeScene;
+        s.scene.onDeposit(added->toOther ? Scene::kSam : Scene::kYou, added->amount,
+                          added->toOther ? outcome.otherCashAfter : outcome.cashAfter);
+    }
+    else
+    {
+        animate(s, outcome);
+    }
     changed(s);
     return true;
 }
@@ -173,8 +190,19 @@ void dragPrice(Studio& s, int day, sim::Cents price, int radius)
 {
     if (!s.beforeDrag || day < 0 || day >= sim::Timeline::kDays) return;
     s.timeline = *s.beforeDrag;
-    s.timeline.nudge(day, price - s.timeline.price(day), std::clamp(radius, 0, 15));
+    s.timeline.nudge(day, price - s.timeline.price(day), std::clamp(radius, 0, 40));
     changed(s);
+}
+
+void paint(Studio& s, int fromDay, sim::Cents fromPrice, int toDay, sim::Cents toPrice)
+{
+    s.timeline.paint(fromDay, fromPrice, toDay, toPrice);
+    changed(s);
+}
+
+void setTheme(Studio& s, int theme)
+{
+    s.scene.setTheme(theme);
 }
 
 void endDrag(Studio& s)
@@ -184,6 +212,16 @@ void endDrag(Studio& s)
 
 void update(Studio& s)
 {
+    // Reframe only when the height changes, so the camera otherwise stays where you put it.
+    const sim::Replay now = s.timeline.replay(s.day);
+    const float height = std::max(render::ExchangeScene::mountainHeight(now.portfolio.cash()),
+                                  render::ExchangeScene::mountainHeight(now.other.cash()));
+    const float extra = std::max(0.0f, height - 2.5f);
+    if (std::abs(extra - s.framedHeight) > 0.7f || (extra == 0.0f && s.framedHeight > 0.0f))
+    {
+        s.framedHeight = extra;
+        setPerspective(s, s.perspective);
+    }
     s.camera.update();
     if (s.playing)
     {

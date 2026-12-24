@@ -44,7 +44,7 @@ export interface Engine {
   state(): State;
   buy(quantity: number): boolean;
   sell(quantity: number): boolean;
-  deposit(toSam: boolean): void;
+  deposit(toSam: boolean, thousands: number): void;
   setView(view: number): void;
   setDay(day: number): void;
   step(days: number): void;
@@ -60,6 +60,8 @@ export interface Engine {
   beginDrag(): void;
   dragPrice(day: number, cents: number, radius: number): void;
   endDrag(): void;
+  paint(fromDay: number, fromCents: number, toDay: number, toCents: number): void;
+  setTheme(theme: number): void;
 }
 
 type Factory = (options: object) => Promise<Engine>;

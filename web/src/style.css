@@ -8,6 +8,10 @@
   --muted: #8d86a3;
   --gain: #00752c;
   --loss: #be2137;
+  --card: rgba(255, 250, 240, 0.94);
+  --line: #ebe6f2;
+  --edge: #d9d2e8;
+  --field: white;
 }
 
 * { box-sizing: border-box; }
@@ -21,10 +25,9 @@ html, body {
   font: 16px 'Sniglet', system-ui, sans-serif;
 }
 
-#canvas { position: fixed; inset: 0; display: block; outline: none; }
 
 .card {
-  background: rgba(255, 250, 240, 0.94);
+  background: var(--card);
   border-radius: 18px;
   padding: 12px 16px;
   box-shadow: 0 6px 18px rgba(30, 60, 100, 0.18);
@@ -35,7 +38,7 @@ h2 { margin: 0 0 6px; font-size: 17px; font-weight: normal; }
 
 #trade { position: fixed; top: 14px; left: 14px; width: 290px; }
 #side { position: fixed; top: 14px; right: 14px; width: 300px; display: flex; flex-direction: column; gap: 10px; }
-#timeline { position: fixed; left: 14px; right: 14px; bottom: 14px; }
+#timeline { position: fixed; left: 14px; right: 14px; bottom: 14px; height: var(--dock); display: flex; flex-direction: column; }
 
 .row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .spacer { flex: 1; }
@@ -71,7 +74,8 @@ button small { display: block; font-size: 13px; opacity: 0.9; }
 #quantity {
   width: 64px;
   padding: 6px;
-  border: 2px solid #d9d2e8;
+  border: 2px solid var(--edge);
+  background: var(--field);
   border-radius: 10px;
   color: var(--ink);
   font: inherit;
@@ -92,7 +96,8 @@ button small { display: block; font-size: 13px; opacity: 0.9; }
 .controls button { flex: 0 0 auto; min-width: 70px; }
 .controls label { display: flex; align-items: center; gap: 6px; font-size: 14px; }
 #date { font-size: 20px; font-weight: normal; margin-left: 10px; }
-#chart { display: block; width: 100%; height: 130px; margin-top: 8px; touch-action: none; }
+#plot { position: relative; flex: 1; min-height: 0; margin-top: 8px; }
+#chart { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; }
 
 #loading { position: fixed; top: 45%; width: 100%; text-align: center; font-size: 24px; color: white; }
 
@@ -114,10 +119,35 @@ button small { display: block; font-size: 13px; opacity: 0.9; }
 #shapes button[aria-pressed='true'] { --fill: #6e82c8; }
 .field { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 6px; font-size: 14px; }
 .field input, #speed {
-  border: 2px solid #d9d2e8;
+  border: 2px solid var(--edge);
+  background: var(--field);
   border-radius: 10px;
   padding: 4px 6px;
   color: var(--ink);
   font: inherit;
 }
 .field input { width: 100px; text-align: right; }
+
+/* The chart's height can be dragged; the 3D world gets the space above it. */
+:root { --dock: 250px; }
+#stage { position: fixed; top: 0; left: 0; right: 0; height: calc(100% - var(--dock) - 14px); }
+#canvas { display: block; width: 100% !important; height: 100% !important; outline: none; }
+#grip { position: absolute; top: 0; left: 50%; width: 120px; height: 14px; transform: translateX(-50%); cursor: ns-resize; touch-action: none; }
+#grip::after { content: ''; display: block; width: 60px; height: 5px; margin: 5px auto; border-radius: 3px; background: #cfc7e0; }
+.divider { width: 2px; align-self: stretch; background: var(--line); }
+#views button[data-theme] { min-width: 64px; }
+#views button[aria-pressed='true'], .controls button.tool[aria-pressed='true'] { --fill: #6e82c8; }
+#timeline.big { left: 318px; right: 328px; }
+.controls { flex-wrap: wrap; }
+
+/* The Night scene doubles as a dark mode. */
+body.night {
+  --ink: #eeeafc;
+  --muted: #a9a3c8;
+  --gain: #5fd98a;
+  --loss: #ff7b8b;
+  --card: rgba(34, 31, 62, 0.94);
+  --line: #3c3864;
+  --edge: #56508a;
+  --field: #2b2850;
+}

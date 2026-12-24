@@ -24,6 +24,11 @@ public:
     static constexpr int kYou = 0;
     static constexpr int kSam = 1;
 
+    // Scenery to choose from: a toy game board, or a square at night.
+    static constexpr int kThemes = 2;
+    void setTheme(int theme);
+    void drawBackground() const;   // call before BeginMode3D
+
     ExchangeScene();    // loads models, so the window must already be open
     ~ExchangeScene();
     ExchangeScene(const ExchangeScene&) = delete;
@@ -38,6 +43,8 @@ public:
         Holdings buyerAfter;
         Holdings sellerAfter;
     };
+
+    static float mountainHeight(sim::Cents cash);   // how tall that much money stands
 
     void onTrade(const Trade& trade);
     void onDeposit(int trader, sim::Cents amount, sim::Cents cashAfter);
@@ -70,6 +77,7 @@ private:
         int trader;
         std::string text;
         Color color;
+        sim::Cents added = 0;   // above zero for "money added" messages
         float age = 0.0f;
     };
 
@@ -77,8 +85,9 @@ private:
     void drawItem(Item item, Vector3 position, float spin) const;
 
     Shader shader_{};
-    Model island_{};
-    Model market_{};
+    Model floors_[kThemes]{};
+    int theme_ = 0;
+    Model markets_[kThemes]{};
     Model coin_{};
     Model crate_{};
     std::vector<Flight> flights_;

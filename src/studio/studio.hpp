@@ -30,6 +30,8 @@ struct Studio
     float dayTimer = 0.0f;
     unsigned version = 0;     // goes up on every change, so a UI knows to redraw
     std::optional<sim::Timeline> beforeDrag;   // the curve as it was when a drag began
+    Perspective perspective = Perspective::Overview;
+    float framedHeight = 0.0f;   // the mountain height the camera has made room for
     render::OrbitCamera camera;
     render::ExchangeScene scene;
 };
@@ -58,6 +60,8 @@ bool restore(Studio& s, sim::Settings settings, const std::vector<sim::Cents>& p
 void beginDrag(Studio& s);
 void dragPrice(Studio& s, int day, sim::Cents price, int radius);
 void endDrag(Studio& s);
+void paint(Studio& s, int fromDay, sim::Cents fromPrice, int toDay, sim::Cents toPrice);
+void setTheme(Studio& s, int theme);
 
 void update(Studio& s);      // camera, playback and animations
 void drawWorld(Studio& s);   // the 3D scene and its labels; call inside BeginDrawing

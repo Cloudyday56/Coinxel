@@ -51,7 +51,7 @@ struct Replay
 // The starting position of both traders.
 struct Settings
 {
-    static constexpr Cents kMaxCash = 10'000'000;   // $100,000.00
+    static constexpr Cents kMaxCash = 1'000'000'000;   // $10,000,000.00
     static constexpr std::int64_t kMaxShares = 200;
 
     Cents yourCash = 100'000;
@@ -77,6 +77,9 @@ class Timeline
 {
 public:
     static constexpr int kDays = 60;
+    // The world's price limits are far wider than the random walk's: this is a sandbox.
+    static constexpr Cents kMinPrice = 100;                // $1.00
+    static constexpr Cents kMaxPrice = 100'000'000;        // $1,000,000.00
 
     explicit Timeline(std::uint64_t seed);
 
@@ -95,6 +98,9 @@ public:
 
     // Moves one day's price by 'delta'. Days within 'radius' follow partway.
     void nudge(int day, Cents delta, int radius = 4);
+
+    // Freehand drawing: sets every day from one point to the other along a straight line.
+    void paint(int fromDay, Cents fromPrice, int toDay, Cents toPrice);
 
     int add(int day, Action action);   // returns the new event's id
     bool remove(int id);

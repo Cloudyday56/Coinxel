@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "text.hpp"
 #include "toolkit.hpp"
@@ -9,9 +10,10 @@
 namespace render {
 namespace {
 
-constexpr int kMaxCoins = 160;       // most coins drawn in a pile
-constexpr int kMaxCrates = 27;
+constexpr int kMaxCoins = 2400;      // most coins in one mountain ($60,000)
+constexpr int kMaxCrates = 48;
 constexpr int kMaxFlyingCoins = 12;
+constexpr int kMaxRainingCoins = 150;
 constexpr int kMaxFlyingCrates = 8;
 constexpr float kShowTrade = 2.2f;   // seconds that BUYER and SELLER stay up
 
@@ -23,23 +25,80 @@ Vector3 onSide(int trader, Vector3 p)
     return trader == ExchangeScene::kYou ? p : Vector3{ -p.x, p.y, -p.z };
 }
 
-// Stacks of 10 coins, four stacks to a row.
-Vector3 coinSlot(int trader, int index)
+// A mountain of coins. It is a grid of columns, and each new coin goes wherever
+// keeps the shape a cone: low and near the middle first.
+constexpr int kGrid = 13;             // columns along each side
+constexpr float kSpacing = 0.70f;     // between columns
+constexpr float kRadius = 4.2f;       // of the mountain's foot
+constexpr float kCoinHeight = 0.145f;
+constexpr Vector3 kMountain = { -5.1f, 0.0f, 4.9f };   // your side
+
+struct CoinSlot
 {
-    index = std::clamp(index, 0, kMaxCoins - 1);
-    const int stack = index / 10;
-    return onSide(trader, { -4.8f + 0.8f * (float)(stack % 4),
-                            0.08f + 0.145f * (float)(index % 10),
-                            0.3f + 0.8f * (float)(stack / 4) });
+    int column;   // row * kGrid + column
+    int level;
+};
+
+// A small fixed "random" number from 0 to 1, so the heap looks tipped out.
+float noise(int a, int b)
+{
+    const unsigned h = static_cast<unsigned>(a) * 73856093u ^ static_cast<unsigned>(b) * 19349663u;
+    return static_cast<float>((h >> 7) % 1000u) / 1000.0f;
 }
 
-// Crates fill a 3x3 square, then stack upward.
+// The order coins fill the mountain in. Worked out once.
+const std::vector<CoinSlot>& coinSlots()
+{
+    static const std::vector<CoinSlot> slots = [] {
+        std::vector<std::pair<float, CoinSlot>> ranked;
+        for (int column = 0; column < kGrid * kGrid; ++column)
+        {
+            const float x = (float)(column % kGrid - kGrid / 2) * kSpacing;
+            const float z = (float)(column / kGrid - kGrid / 2) * kSpacing;
+            const float away = std::sqrt(x * x + z * z);
+            if (away >= kRadius) continue;   // a round base
+            for (int level = 0; level < 130; ++level)
+            {
+                // Dividing by the room left makes every column grow in proportion, so the
+                // heap stays a cone with a peak however large it gets.
+                const float rank = ((float)level + 4.0f + 2.0f * noise(column, 1)) / (1.0f - away / (kRadius + 0.3f));
+                ranked.push_back({ rank, { column, level } });
+            }
+        }
+        std::stable_sort(ranked.begin(), ranked.end(),
+                         [](const auto& a, const auto& b) { return a.first < b.first; });
+        std::vector<CoinSlot> result;
+        for (int i = 0; i < kMaxCoins && i < (int)ranked.size(); ++i) result.push_back(ranked[i].second);
+        return result;
+    }();
+    return slots;
+}
+
+Vector3 coinSlot(int trader, int index)
+{
+    const CoinSlot slot = coinSlots()[std::clamp(index, 0, (int)coinSlots().size() - 1)];
+    const float x = (float)(slot.column % kGrid - kGrid / 2) * kSpacing;
+    const float z = (float)(slot.column / kGrid - kGrid / 2) * kSpacing;
+    return onSide(trader, { kMountain.x + x + 0.07f * (noise(slot.column, slot.level) - 0.5f),
+                            0.08f + kCoinHeight * (float)slot.level,
+                            kMountain.z + z + 0.07f * (noise(slot.level, slot.column) - 0.5f) });
+}
+
+// Height of the tallest column when there are this many coins.
+float peakHeight(int coins)
+{
+    int top = 0;
+    for (int i = 0; i < coins && i < (int)coinSlots().size(); ++i) top = std::max(top, coinSlots()[i].level + 1);
+    return kCoinHeight * (float)top;
+}
+
+// Crates fill a 2x6 row beside the mountain, then stack upward.
 Vector3 crateSlot(int trader, int index)
 {
     index = std::clamp(index, 0, kMaxCrates - 1);
-    return onSide(trader, { -3.0f + 0.8f * (float)(index % 3),
-                            0.34f + 0.7f * (float)(index / 9),
-                            3.2f + 0.8f * (float)((index / 3) % 3) });
+    return onSide(trader, { -0.45f + 0.85f * (float)(index % 2),
+                            0.35f + 0.7f * (float)(index / 12),
+                            3.6f + 0.85f * (float)((index / 2) % 6) });
 }
 
 // Along an arc from a to b. t runs from 0 to 1.
@@ -56,19 +115,51 @@ Vector3 arc(Vector3 a, Vector3 b, float t, float height)
 ExchangeScene::ExchangeScene()
 {
     shader_ = loadLitShader();
-    island_ = loadModel("exchange.glb", shader_);
-    market_ = loadModel("market.glb", shader_);
-    coin_ = loadModel("coin.glb", shader_);
-    crate_ = loadModel("crate.glb", shader_);
+    floors_[0] = loadModel("floor_board.glb", shader_);
+    floors_[1] = loadModel("floor_night.glb", shader_);
+    markets_[0] = loadModel("market_voxel.glb", shader_);
+    markets_[1] = loadModel("market_night.glb", shader_);
+    coin_ = loadModel("coin_voxel.glb", shader_);
+    crate_ = loadModel("crate_voxel.glb", shader_);
 }
 
 ExchangeScene::~ExchangeScene()
 {
-    for (Model* model : { &island_, &market_, &coin_, &crate_ })
+    for (Model* model : { &floors_[0], &floors_[1], &markets_[0], &markets_[1], &coin_, &crate_ })
     {
         UnloadModel(*model);
     }
     UnloadShader(shader_);
+}
+
+void ExchangeScene::setTheme(int theme)
+{
+    theme_ = std::clamp(theme, 0, kThemes - 1);
+}
+
+void ExchangeScene::drawBackground() const
+{
+    const int width = GetScreenWidth();
+    const int height = GetScreenHeight();
+    constexpr Color top[kThemes] = { { 255, 226, 196, 255 }, { 18, 16, 48, 255 } };
+    constexpr Color bottom[kThemes] = { { 255, 246, 226, 255 }, { 88, 56, 120, 255 } };
+    DrawRectangleGradientV(0, 0, width, height, top[theme_], bottom[theme_]);
+
+    if (theme_ == 1)   // square stars, scattered the same way every frame
+    {
+        for (int i = 0; i < 90; ++i)
+        {
+            const int x = (i * 7919 + 131) % std::max(1, width);
+            const int y = (i * 3571 + 17) % std::max(1, height * 2 / 3);
+            const int size = i % 7 == 0 ? 4 : 2;
+            DrawRectangle(x, y, size, size, Fade(RAYWHITE, i % 3 == 0 ? 0.9f : 0.45f));
+        }
+    }
+}
+
+float ExchangeScene::mountainHeight(sim::Cents cash)
+{
+    return peakHeight(std::min(coinsFor(cash), kMaxCoins));
 }
 
 void ExchangeScene::onTrade(const Trade& t)
@@ -112,14 +203,25 @@ void ExchangeScene::onTrade(const Trade& t)
 
 void ExchangeScene::onDeposit(int trader, sim::Cents amount, sim::Cents cashAfter)
 {
-    const int count = coinsFor(amount);
+    const int count = std::min(coinsFor(amount), kMaxRainingCoins);
     for (int i = 0; i < count; ++i)
     {
         const Vector3 to = coinSlot(trader, coinsFor(cashAfter) - count + i);
         flights_.push_back({ Item::Coin, { to.x, to.y + 6.0f, to.z }, to,
-                             0.02f * (float)i, 0.5f, trader, false });
+                             0.007f * (float)i, 0.5f, trader, false });
     }
-    popups_.push_back({ trader, "+" + sim::formatDollars(amount) + " added", DARKBLUE });
+    // Adding again while the message is up adds to it, instead of piling messages.
+    for (Popup& p : popups_)
+    {
+        if (p.trader == trader && p.added > 0 && p.age < 1.0f)
+        {
+            p.added += amount;
+            p.text = "+" + sim::formatDollars(p.added) + " added";
+            p.age = 0.0f;
+            return;
+        }
+    }
+    popups_.push_back({ trader, "+" + sim::formatDollars(amount) + " added", DARKBLUE, amount });
 }
 
 void ExchangeScene::reset()
@@ -154,14 +256,28 @@ void ExchangeScene::drawItem(Item item, Vector3 position, float spin) const
 
 void ExchangeScene::draw3D(const Holdings (&traders)[2]) const
 {
-    DrawModel(island_, { 0.0f, 0.0f, 0.0f }, 1.0f, WHITE);
-    DrawModel(market_, { 0.0f, 0.0f, 0.0f }, 1.0f, WHITE);
+    DrawModel(floors_[theme_], { 0.0f, 0.0f, 0.0f }, 1.0f, WHITE);
+    DrawModel(markets_[theme_], { 0.0f, 0.0f, 0.0f }, 1.0f, WHITE);
 
     for (int trader : { kYou, kSam })
     {
-        const int coins = std::min(coinsFor(traders[trader].cash), kMaxCoins)
-                          - incoming(Item::Coin, trader);
-        for (int i = 0; i < coins; ++i) drawItem(Item::Coin, coinSlot(trader, i), 0.0f);
+        // Only coins on the surface are drawn; the buried ones can't be seen.
+        const int coins = std::min(coinsFor(traders[trader].cash) - incoming(Item::Coin, trader), kMaxCoins);
+        int height[kGrid * kGrid] = {};
+        for (int i = 0; i < coins; ++i) ++height[coinSlots()[i].column];
+        const auto heightAt = [&](int x, int z) {
+            return x < 0 || z < 0 || x >= kGrid || z >= kGrid ? 0 : height[z * kGrid + x];
+        };
+        for (int i = 0; i < coins; ++i)
+        {
+            const CoinSlot slot = coinSlots()[i];
+            const int x = slot.column % kGrid;
+            const int z = slot.column / kGrid;
+            const bool seen = slot.level == height[slot.column] - 1
+                || heightAt(x - 1, z) <= slot.level || heightAt(x + 1, z) <= slot.level
+                || heightAt(x, z - 1) <= slot.level || heightAt(x, z + 1) <= slot.level;
+            if (seen) drawItem(Item::Coin, coinSlot(trader, i), 0.0f);
+        }
 
         const int crates = std::min((int)traders[trader].shares, kMaxCrates)
                            - incoming(Item::Crate, trader);
@@ -175,8 +291,8 @@ void ExchangeScene::draw3D(const Holdings (&traders)[2]) const
 
         Vector3 position;
         if (!f.viaMarket) position = arc(f.from, f.to, t, 0.0f);
-        else if (t < 0.5f) position = arc(f.from, kCounter, t * 2.0f, 2.2f);
-        else position = arc(kCounter, f.to, t * 2.0f - 1.0f, 2.2f);
+        else if (t < 0.5f) position = arc(f.from, kCounter, t * 2.0f, 3.2f);
+        else position = arc(kCounter, f.to, t * 2.0f - 1.0f, 3.2f);
         drawItem(f.item, position, f.viaMarket ? t * 720.0f : 0.0f);
 
         if (f.sparkle && t > 0.5f)   // sparkles on the way to a happy seller
@@ -199,7 +315,8 @@ void ExchangeScene::drawLabels(const Camera3D& camera, sim::Cents price, sim::Ce
     // The price tag floating over the market, with an arrow for the last move.
     const Color color = lastChange > 0 ? DARKGREEN : lastChange < 0 ? MAROON : DARKGRAY;
     const std::string priceText = "1 share: " + sim::formatDollars(price);
-    Vector2 top = GetWorldToScreen({ 0.0f, 4.5f, 0.0f }, camera);
+    // The night kiosk has a taller roof.
+    Vector2 top = GetWorldToScreen({ 0.0f, theme_ == 1 ? 5.3f : 4.5f, 0.0f }, camera);
     top.y = std::max(top.y, 108.0f);   // stay clear of the page's view buttons
     const float width = textWidth(priceText, 30) + 58.0f;
     const float left = top.x - width / 2;
@@ -220,14 +337,18 @@ void ExchangeScene::drawLabels(const Camera3D& camera, sim::Cents price, sim::Ce
     {
         std::string name = trader == kYou ? "YOU" : "SAM";
         if (buyer_ >= 0) name += buyer_ == trader ? " - BUYER" : " - SELLER";
-        drawTag(camera, onSide(trader, { -4.9f, 0.2f, 4.9f }), name, 22,
-                trader == kYou ? DARKBLUE : DARKPURPLE);
+        const Vector3 at = onSide(trader, { -8.6f, 0.2f, 8.6f });
+        const Vector2 screen = GetWorldToScreen(at, camera);
+        // Step below the price tag rather than cover it.
+        const bool covers = std::abs(screen.x - top.x) < width / 2 + 40.0f && std::abs(screen.y - top.y) < 50.0f;
+        drawTag(camera, at, name, 22, trader == kYou ? DARKBLUE : DARKPURPLE,
+                covers ? screen.y - top.y - 52.0f : 0.0f);
 
         const int hidden = coinsFor(traders[trader].cash) - kMaxCoins;
         if (hidden > 0)
         {
-            drawTag(camera, coinSlot(trader, kMaxCoins - 1), "+" + std::to_string(hidden) + " coins",
-                    20, DARKGRAY, 20.0f);
+            drawTag(camera, onSide(trader, { kMountain.x, peakHeight(kMaxCoins) + 0.8f, kMountain.z }),
+                    "+" + std::to_string(hidden) + " coins", 20, DARKGRAY);
         }
         if (traders[trader].shares > kMaxCrates)
         {
@@ -246,7 +367,9 @@ void ExchangeScene::drawLabels(const Camera3D& camera, sim::Cents price, sim::Ce
         {
             if (popups_[j].trader == p.trader && popups_[j].age - p.age < 0.05f) ++below;
         }
-        drawTag(camera, onSide(p.trader, { -3.0f, 2.4f, 2.0f }), p.text, 26,
+        // Above the mountain, however tall it has grown.
+        const float above = std::max(2.6f, peakHeight(coinsFor(traders[p.trader].cash)) + 1.2f);
+        drawTag(camera, onSide(p.trader, { kMountain.x, above, kMountain.z }), p.text, 26,
                 Fade(p.color, std::min(1.0f, kShowTrade - p.age)), p.age * 30.0f + 36.0f * (float)below);
     }
 }

@@ -24,6 +24,45 @@ async function start() {
   const radiusInput = $<HTMLInputElement>('radius');
   const hideFuture = $<HTMLInputElement>('hideFuture');
   const chart = new Chart($<HTMLCanvasElement>('chart'), engine, () => Number(radiusInput.value));
+
+  // ---- scenery: the page behind the chart takes the scene's colour ----
+  const themeButtons = [...document.querySelectorAll<HTMLButtonElement>('#views button[data-theme]')];
+  const themeColors = ['#fff6e2', '#583878'];
+  function setTheme(next: number) {
+    const theme = themeColors[next] ? next : 0;
+    engine.setTheme(theme);
+    document.body.style.background = themeColors[theme];
+    document.body.classList.toggle('night', theme === 1); // dark panels
+    chart.redraw();
+    themeButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(i === theme)));
+    localStorage.setItem('coinxel-scene', String(theme));
+  }
+  themeButtons.forEach((b, i) => (b.onclick = () => setTheme(i)));
+  setTheme(Number(localStorage.getItem('coinxel-scene')));
+
+  // ---- chart tools and size ----
+  const setTool = (tool: 'bend' | 'draw') => {
+    chart.tool = tool;
+    for (const id of ['bend', 'draw']) $(id).setAttribute('aria-pressed', String(id === tool));
+  };
+  $('bend').onclick = () => setTool('bend');
+  $('draw').onclick = () => setTool('draw');
+  setTool('bend');
+
+  let dock = 250;
+  const setDock = (height: number) => {
+    dock = Math.min(window.innerHeight * 0.8, Math.max(190, height));
+    document.documentElement.style.setProperty('--dock', `${dock}px`);
+    // A tall chart moves in between the side panels, so you can still trade.
+    $<HTMLElement>('timeline').classList.toggle('big', dock > 320);
+    $('expand').textContent = dock > 320 ? 'Small chart' : 'Big chart';
+  };
+  $('expand').onclick = () => setDock(dock > 320 ? 250 : window.innerHeight * 0.7);
+  const grip = $<HTMLElement>('grip');
+  grip.onpointerdown = (e) => grip.setPointerCapture(e.pointerId);
+  grip.onpointermove = (e) => {
+    if (grip.hasPointerCapture(e.pointerId)) setDock(window.innerHeight - 14 - e.clientY);
+  };
   let state: State = engine.state();
   // 0 overview, 1 you, 2 Sam. In Sam's view the buttons act as Sam.
   let view = 0;
@@ -43,7 +82,8 @@ async function start() {
     $('sell').innerHTML = `${who}${asSam() ? 'sells' : 'Sell'} ${n}<small>${dollars(total)}</small>`;
     $('buy').disabled = me.cash < total || them.shares < n;
     $('sell').disabled = me.shares < n || them.cash < total;
-    $('deposit').textContent = asSam() ? 'Give Sam $1,000' : 'Add $1,000';
+    $('deposit').textContent = asSam() ? 'Sam +$1,000' : 'Add $1,000';
+    $('depositBig').textContent = asSam() ? 'Sam +$10,000' : 'Add $10,000';
     // Say so when it is the other side that cannot trade.
     const why: string[] = [];
     if (me.cash >= total && them.shares < n) why.push(`${them_} only ${has} ${them.shares} to sell`);
@@ -86,7 +126,7 @@ async function start() {
       // Told from the viewed trader's side.
       const bought = (event.type === 'buy') !== asSam();
       const what = event.type === 'deposit'
-        ? `${event.toSam ? 'Sam got' : 'Added'} $1,000`
+        ? `${event.toSam ? 'Sam got' : 'Added'} $${(event.quantity * 1000).toLocaleString('en-US')}`
         : `${asSam() ? 'Sam ' : ''}${bought ? 'bought' : 'sold'} ${event.quantity} @ ${dollars(event.price)}`;
 
       const go = document.createElement('button');
@@ -132,9 +172,33 @@ async function start() {
   // Events are stored from your side, so Sam buying is you selling.
   $('buy').onclick = () => (asSam() ? engine.sell(quantity()) : engine.buy(quantity()));
   $('sell').onclick = () => (asSam() ? engine.buy(quantity()) : engine.sell(quantity()));
-  $('deposit').onclick = () => engine.deposit(asSam());
+  // Hold a money button down to keep the coins raining.
+  const holdToRepeat = (id: string, thousands: number) => {
+    const button = $(id);
+    let timer = 0;
+    const add = () => engine.deposit(asSam(), thousands);
+    const stop = () => window.clearTimeout(timer);
+    const again = (wait: number) => {
+      timer = window.setTimeout(() => {
+        add();
+        again(110);
+      }, wait);
+    };
+    button.onpointerdown = (e) => {
+      if (e.button !== 0) return;
+      button.setPointerCapture(e.pointerId);
+      add();
+      again(350);
+    };
+    button.onpointerup = button.onpointercancel = button.onlostpointercapture = stop;
+    button.onclick = (e) => {
+      if (e.detail === 0) add(); // pressed with the keyboard
+    };
+  };
+  holdToRepeat('deposit', 1);
+  holdToRepeat('depositBig', 10);
 
-  const viewButtons = [...document.querySelectorAll<HTMLButtonElement>('#views button')];
+  const viewButtons = [...document.querySelectorAll<HTMLButtonElement>('#views button[data-view]')];
   function setView(next: number) {
     view = next;
     engine.setView(view);

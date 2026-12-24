@@ -1,5 +1,6 @@
 // Web entry point. C++ owns the world and draws it; the HTML page calls the
 // functions bound at the bottom of this file.
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <variant>
@@ -17,8 +18,9 @@
 using emscripten::val;
 
 // Small JavaScript functions callable from C++.
-EM_JS(int, browserWidth, (), { return window.innerWidth; });
-EM_JS(int, browserHeight, (), { return window.innerHeight; });
+// The part of the page the 3D world fills: everything above the chart.
+EM_JS(int, stageWidth, (), { return document.getElementById("stage").clientWidth; });
+EM_JS(int, stageHeight, (), { return document.getElementById("stage").clientHeight; });
 
 namespace {
 
@@ -26,14 +28,15 @@ studio::Studio* world = nullptr;   // created once in main, lives as long as the
 
 void frame()
 {
-    // Keep the canvas the same size as the browser window.
-    if (browserWidth() != GetScreenWidth() || browserHeight() != GetScreenHeight())
+    // Keep the canvas the same size as its space on the page.
+    if (stageWidth() != GetScreenWidth() || stageHeight() != GetScreenHeight())
     {
-        SetWindowSize(browserWidth(), browserHeight());
+        SetWindowSize(stageWidth(), stageHeight());
     }
     studio::update(*world);
     BeginDrawing();
-    ClearBackground(SKYBLUE);
+    ClearBackground(BLACK);
+    world->scene.drawBackground();
     studio::drawWorld(*world);
     EndDrawing();
 }
@@ -115,7 +118,7 @@ val state()
         else
         {
             event.set("type", std::string("deposit"));
-            event.set("quantity", 0);
+            event.set("quantity", static_cast<int>(added->amount / studio::kDeposit));   // thousands
         }
         events.call<void>("push", event);
     }
@@ -159,7 +162,10 @@ bool sell(int quantity)
     return validQuantity(quantity) && studio::act(*world, sim::Sell{ quantity });
 }
 
-void deposit(bool toSam) { studio::act(*world, sim::Deposit{ studio::kDeposit, toSam }); }
+void deposit(bool toSam, int thousands)
+{
+    if (thousands >= 1 && thousands <= 10) studio::act(*world, sim::Deposit{ thousands * studio::kDeposit, toSam });
+}
 void setView(int view) { studio::setPerspective(*world, static_cast<studio::Perspective>(view)); }
 void setDay(int day) { world->playing = false; studio::goTo(*world, day, false); }
 void step(int days) { world->playing = false; studio::goTo(*world, world->day + days); }
@@ -204,7 +210,8 @@ bool load(val settingsList, val priceList, val eventList)
         const int quantity = static_cast<int>(e[i + 2]);
         if (e[i + 1] == 0) events.push_back({ day, sim::Buy{ quantity } });
         else if (e[i + 1] == 1) events.push_back({ day, sim::Sell{ quantity } });
-        else events.push_back({ day, sim::Deposit{ studio::kDeposit, e[i + 3] != 0 } });
+        // For money added, quantity counts thousands; older links say 0, meaning one.
+        else events.push_back({ day, sim::Deposit{ std::max(quantity, 1) * studio::kDeposit, e[i + 3] != 0 } });
     }
     return studio::restore(*world,
                            { static_cast<sim::Cents>(s[0]), static_cast<sim::Cents>(s[1]),
@@ -213,6 +220,12 @@ bool load(val settingsList, val priceList, val eventList)
 }
 void beginDrag() { studio::beginDrag(*world); }
 void endDrag() { studio::endDrag(*world); }
+void setTheme(int theme) { studio::setTheme(*world, theme); }
+void paint(int fromDay, double fromCents, int toDay, double toCents)
+{
+    if (!whole(fromCents, 0, 1e12) || !whole(toCents, 0, 1e12)) return;
+    studio::paint(*world, fromDay, static_cast<sim::Cents>(fromCents), toDay, static_cast<sim::Cents>(toCents));
+}
 void dragPrice(int day, double cents, int radius)
 {
     studio::dragPrice(*world, day, static_cast<sim::Cents>(cents), radius);
@@ -244,12 +257,14 @@ EMSCRIPTEN_BINDINGS(coinxel)
     emscripten::function("beginDrag", &beginDrag);
     emscripten::function("dragPrice", &dragPrice);
     emscripten::function("endDrag", &endDrag);
+    emscripten::function("setTheme", &setTheme);
+    emscripten::function("paint", &paint);
 }
 
 int main()
 {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(browserWidth(), browserHeight(), "Coinxel");
+    InitWindow(stageWidth(), stageHeight(), "Coinxel");
     render::loadFont();
 
     static studio::Studio instance;

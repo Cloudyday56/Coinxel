@@ -183,7 +183,7 @@ TEST_CASE("world settings change where both traders start")
     REQUIRE(replay.other.shares() == 5);
     REQUIRE(replay.portfolio.totalProfit(t.price(0)) == 0);
 
-    t.setSettings({ -1, 999'999'999, 5'000 });
+    t.setSettings({ -1, 99'999'999'999, 5'000 });
     REQUIRE(t.settings().yourCash == 0);
     REQUIRE(t.settings().otherCash == sim::Settings::kMaxCash);
     REQUIRE(t.settings().otherShares == sim::Settings::kMaxShares);
@@ -242,4 +242,48 @@ TEST_CASE("bad shared data is rejected and changes nothing")
     REQUIRE_FALSE(t.restore({}, prices, { { 1, Deposit{ 5 } } }));          // odd deposit
     REQUIRE(t.price(30) == before);
     REQUIRE_FALSE(t.replay(59).portfolio.shares() > 0);
+}
+
+TEST_CASE("freehand drawing sets the days between two points")
+{
+    Timeline t{ 42 };
+    t.paint(10, 10'000, 14, 50'000);
+    REQUIRE(t.price(10) == 10'000);
+    REQUIRE(t.price(12) == 30'000);
+    REQUIRE(t.price(14) == 50'000);
+
+    t.paint(20, 7'000, 18, 9'000);   // right to left works too
+    REQUIRE(t.price(18) == 9'000);
+    REQUIRE(t.price(19) == 8'000);
+}
+
+TEST_CASE("prices can go to extremes and trades stay exact")
+{
+    Timeline t{ 42 };
+    t.paint(5, 100, 5, 100);                                    // $1
+    t.paint(9, Timeline::kMaxPrice, 9, Timeline::kMaxPrice * 5);   // clamped to $1,000,000
+    REQUIRE(t.price(9) == Timeline::kMaxPrice);
+
+    t.add(5, Buy{ 20 });    // $20 for all of Sam's shares
+    t.add(9, Sell{ 1 });    // Sam cannot pay a million
+    const auto replay = t.replay(59);
+    REQUIRE(replay.portfolio.shares() == 20);
+    REQUIRE(replay.outcomes[1].refusal == sim::Refusal::BuyerCash);
+    REQUIRE(replay.portfolio.unrealized(t.price(9)) == 20 * Timeline::kMaxPrice - 2'000);
+}
+
+TEST_CASE("money added again and again becomes one entry")
+{
+    Timeline t{ 42 };
+    for (int i = 0; i < 500; ++i) t.add(3, Deposit{ 100'000 });
+
+    auto replay = t.replay(59);
+    REQUIRE(replay.outcomes.size() == 1);
+    REQUIRE(replay.portfolio.cash() == 50'100'000);
+
+    t.add(3, Deposit{ 100'000, true });   // to the other trader: separate
+    REQUIRE(t.replay(59).outcomes.size() == 2);
+
+    const std::vector<Cents> prices(Timeline::kDays, 10'000);
+    REQUIRE(t.restore({}, prices, { { 3, Deposit{ 50'000'000 } } }));
 }

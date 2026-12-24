@@ -79,7 +79,7 @@ void Timeline::regenerate(std::uint64_t seed, Shape shape)
         Cents value = model.price();
         if (shape == Shape::Flat) value = PriceModel::kStartPrice;
         else if (shape != Shape::Random) value = along(points, day) + wobble / 3;
-        prices_.push_back(std::clamp(value, PriceModel::kMinPrice, PriceModel::kMaxPrice));
+        prices_.push_back(std::clamp(value, kMinPrice, kMaxPrice));
         for (int i = 0; i < 3; ++i) model.step();   // a day moves more than one tick
     }
 }
@@ -101,7 +101,7 @@ bool Timeline::restore(Settings settings, const std::vector<Cents>& prices,
     if (prices.size() != static_cast<std::size_t>(kDays) || events.size() > kMaxEvents) return false;
     for (Cents value : prices)
     {
-        if (!within(value, PriceModel::kMinPrice, PriceModel::kMaxPrice)) return false;
+        if (!within(value, kMinPrice, kMaxPrice)) return false;
     }
     for (const Placed& placed : events)
     {
@@ -114,7 +114,8 @@ bool Timeline::restore(Settings settings, const std::vector<Cents>& prices,
         {
             if (!within(sell->quantity, 1, kMaxQuantity)) return false;
         }
-        else if (std::get<Deposit>(placed.action).amount != kDepositAmount)
+        else if (const Cents amount = std::get<Deposit>(placed.action).amount;
+                 !within(amount, kDepositAmount, Settings::kMaxCash) || amount % kDepositAmount != 0)
         {
             return false;
         }
@@ -136,13 +137,39 @@ void Timeline::nudge(int day, Cents delta, int radius)
         // Full change on the chosen day, fading out towards the edges.
         const Cents change = delta * (radius + 1 - std::abs(i - day)) / (radius + 1);
         Cents& value = prices_[static_cast<std::size_t>(i)];
-        value = std::clamp(value + change, PriceModel::kMinPrice, PriceModel::kMaxPrice);
+        value = std::clamp(value + change, kMinPrice, kMaxPrice);
+    }
+}
+
+void Timeline::paint(int fromDay, Cents fromPrice, int toDay, Cents toPrice)
+{
+    const int first = std::max(0, std::min(fromDay, toDay));
+    const int last = std::min(kDays - 1, std::max(fromDay, toDay));
+    for (int day = first; day <= last; ++day)
+    {
+        const Cents value = fromDay == toDay
+            ? toPrice
+            : fromPrice + (toPrice - fromPrice) * (day - fromDay) / (toDay - fromDay);
+        prices_[static_cast<std::size_t>(day)] = std::clamp(value, kMinPrice, kMaxPrice);
     }
 }
 
 int Timeline::add(int day, Action action)
 {
-    events_.push_back({ std::clamp(day, 0, kDays - 1), action, nextId_ });
+    day = std::clamp(day, 0, kDays - 1);
+    // Money added again straight away joins the same entry, so holding the
+    // button does not fill the list with hundreds of them.
+    const Deposit* more = std::get_if<Deposit>(&action);
+    if (more && !events_.empty() && events_.back().day == day)
+    {
+        Deposit* last = std::get_if<Deposit>(&events_.back().action);
+        if (last && last->toOther == more->toOther && last->amount + more->amount <= Settings::kMaxCash)
+        {
+            last->amount += more->amount;
+            return events_.back().id;
+        }
+    }
+    events_.push_back({ day, action, nextId_ });
     return nextId_++;
 }
 

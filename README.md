@@ -47,7 +47,10 @@ C++ runs in the browser; TypeScript draws the panels and the chart. There is no 
   buttons act as Sam.
 - **World** picks the curve's shape and who starts with what, and copies a link that
   reopens the same world. The link holds everything; nothing is stored on a server.
-- Drag the price line to reshape the curve. Click or drag elsewhere to move through time.
+- **Bend** drags the line with its neighbours; **Draw** sketches any curve freehand. Pull past the
+  top to keep climbing (up to $1,000,000), use the wheel to zoom, and drag the grip to resize.
+- Two scenes: Board (light) and Night (dark).
+- Hold an **Add** button to rain money; cash heaps into a mountain of coins.
 - Choose a number of shares, then Buy or Sell on the current day. Remove any trade from the list.
 - Space plays, Left/Right step a day, Up/Down nudge the price.
 - Trades are stored as dated events and replayed (`src/sim/timeline.cpp`), so editing
