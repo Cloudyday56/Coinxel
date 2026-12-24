@@ -14,6 +14,12 @@ class Portfolio
 public:
     static constexpr Cents kStartingCash = 100'000;   // $1,000.00
 
+    Portfolio() = default;
+    // A trader who already owns shares, bought at costPerShare.
+    Portfolio(Cents cash, std::int64_t shares, Cents costPerShare)
+        : cash_(cash), deposited_(cash + shares * costPerShare),
+          costBasis_(shares * costPerShare), shares_(shares) {}
+
     // Trades are one share at a time. A rejected trade changes nothing.
     [[nodiscard]] TradeResult buy(Cents price);
     [[nodiscard]] TradeResult sell(Cents price);

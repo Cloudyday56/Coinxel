@@ -7,14 +7,14 @@ export interface TradeEvent {
   type: 'buy' | 'sell' | 'deposit';
   quantity: number;
   price: number;
-  gain: number;
+  gain: number; // your gain
+  otherGain: number; // Sam's gain
+  refusal: '' | 'cash' | 'shares'; // why it could not happen
+  toSam: boolean; // for deposits
   applied: boolean;
 }
 
-export interface State {
-  day: number;
-  playing: boolean;
-  price: number;
+export interface Account {
   cash: number;
   shares: number;
   averageCost: number;
@@ -22,6 +22,18 @@ export interface State {
   realized: number;
   totalProfit: number;
   deposited: number;
+}
+
+export interface State {
+  day: number;
+  playing: boolean;
+  speed: number;
+  shape: number;
+  yourCash: number;
+  samCash: number;
+  samShares: number;
+  price: number;
+  traders: [Account, Account]; // you, then Sam
   prices: number[];
   events: TradeEvent[];
 }
@@ -32,7 +44,8 @@ export interface Engine {
   state(): State;
   buy(quantity: number): boolean;
   sell(quantity: number): boolean;
-  deposit(): void;
+  deposit(toSam: boolean): void;
+  setView(view: number): void;
   setDay(day: number): void;
   step(days: number): void;
   togglePlay(): void;
@@ -40,6 +53,10 @@ export interface Engine {
   removeEvent(id: number): void;
   reset(): void;
   newCurve(): void;
+  setShape(shape: number): void;
+  setSpeed(speed: number): void;
+  setSettings(yourCash: number, samCash: number, samShares: number): void;
+  load(settings: number[], prices: number[], events: number[]): boolean;
   beginDrag(): void;
   dragPrice(day: number, cents: number, radius: number): void;
   endDrag(): void;

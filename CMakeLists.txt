@@ -55,10 +55,10 @@ add_library(game STATIC
     src/render/hud.cpp
     src/render/scene.cpp
     src/render/text.cpp
+    src/render/toolkit.cpp
+    src/render/exchange_scene.cpp
     src/render/widgets.cpp
-    src/studio/studio.cpp
-    src/studio/studio_desktop.cpp
-    src/studio/studio_hud.cpp)
+    src/studio/studio.cpp)
 target_include_directories(game PUBLIC src)
 target_link_libraries(game PUBLIC sim raylib raygui_lib)
 target_compile_options(game PRIVATE ${WARNINGS})
@@ -95,11 +95,6 @@ else()
                 ${CMAKE_SOURCE_DIR}/assets $<TARGET_FILE_DIR:coinxel>/assets)
     add_dependencies(coinxel copy_assets)
 
-    # ---- The studio on desktop, for running and debugging in CLion ----
-    add_executable(coinxel_studio src/studio/main_studio.cpp)
-    target_link_libraries(coinxel_studio PRIVATE game)
-    target_compile_options(coinxel_studio PRIVATE ${WARNINGS})
-    add_dependencies(coinxel_studio copy_assets)
 
     # ---- Tests: link only the simulation ----
     FetchContent_Declare(Catch2

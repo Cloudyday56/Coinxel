@@ -9,10 +9,11 @@
 
 namespace sim {
 
-// What a trader can do on a day. An Action is exactly one of these three.
+// What happens on a day, described from your side: when you buy, the other trader
+// sells to you, and the other way round. An Action is exactly one of these three.
 struct Buy { int quantity = 1; };
 struct Sell { int quantity = 1; };
-struct Deposit { Cents amount; };
+struct Deposit { Cents amount; bool toOther = false; };
 using Action = std::variant<Buy, Sell, Deposit>;
 
 struct Event
@@ -22,21 +23,51 @@ struct Event
     int id;   // lets one particular event be removed
 };
 
+// Why a trade could not happen.
+enum class Refusal { None, BuyerCash, SellerShares };
+
 // What happened to one event when it was replayed.
 struct Outcome
 {
     Event event;
-    bool applied;               // false: not enough cash, or not enough shares
+    bool applied;               // trades happen in full or not at all
+    Refusal refusal;
     Cents price;                // that day's price per share
-    Cents gain;                 // realized gain of a sale, otherwise 0
+    Cents gain;                 // your realized gain from this event
+    Cents otherGain;            // the other trader's
     Cents cashAfter;
     std::int64_t sharesAfter;
+    Cents otherCashAfter;
+    std::int64_t otherSharesAfter;
 };
 
 struct Replay
 {
-    Portfolio portfolio;
+    Portfolio portfolio;   // yours
+    Portfolio other;       // the trader you deal with
     std::vector<Outcome> outcomes;
+};
+
+// The starting position of both traders.
+struct Settings
+{
+    static constexpr Cents kMaxCash = 10'000'000;   // $100,000.00
+    static constexpr std::int64_t kMaxShares = 200;
+
+    Cents yourCash = 100'000;
+    Cents otherCash = 300'000;
+    std::int64_t otherShares = 20;   // bought earlier, at the starting price
+};
+
+// The overall path a new curve follows. All of them start at $100.
+enum class Shape { Random, Rising, Falling, Dip, Peak, Waves, Flat };
+constexpr int kShapeCount = 7;
+
+// An event before it is added to a timeline.
+struct Placed
+{
+    int day;
+    Action action;
 };
 
 // One price per day plus the events placed on those days. Cash and shares are
@@ -50,7 +81,17 @@ public:
     explicit Timeline(std::uint64_t seed);
 
     Cents price(int day) const { return prices_[static_cast<std::size_t>(day)]; }
-    void regenerate(std::uint64_t seed);   // a new curve; events are kept
+    void regenerate(std::uint64_t seed, Shape shape = Shape::Random);   // events are kept
+
+    const Settings& settings() const { return settings_; }
+    void setSettings(Settings settings);   // out-of-range values are clamped
+
+    // Replaces the whole world, for example from a shared link. That data can be
+    // anything, so it is all checked first: on false, nothing has changed.
+    static constexpr std::size_t kMaxEvents = 200;
+    static constexpr int kMaxQuantity = 99;
+    static constexpr Cents kDepositAmount = 100'000;   // $1,000.00
+    bool restore(Settings settings, const std::vector<Cents>& prices, const std::vector<Placed>& events);
 
     // Moves one day's price by 'delta'. Days within 'radius' follow partway.
     void nudge(int day, Cents delta, int radius = 4);
@@ -58,16 +99,16 @@ public:
     int add(int day, Action action);   // returns the new event's id
     bool remove(int id);
     bool undo();                       // removes the most recently added event
-    bool hasEvents() const { return !events_.empty(); }
 
     // Applies every event up to and including 'day', in date order.
-    // A trade happens in full or not at all.
+    // A trade needs cash on one side and shares on the other.
     Replay replay(int day) const;
 
 private:
     std::vector<Cents> prices_;
     std::vector<Event> events_;   // in the order they were added, which makes undo easy
     int nextId_ = 1;
+    Settings settings_;
 };
 
 }  // namespace sim

@@ -131,3 +131,115 @@ TEST_CASE("one chosen event can be removed")
     REQUIRE(t.replay(59).outcomes.size() == 1);
     REQUIRE(t.replay(59).outcomes[0].event.day == 20);
 }
+
+TEST_CASE("a trade moves money one way and shares the other")
+{
+    Timeline t{ 42 };
+    setPrice(t, 10, 12'000);
+    t.add(10, Buy{ 5 });
+
+    const auto replay = t.replay(10);
+    REQUIRE(replay.portfolio.cash() == 40'000);
+    REQUIRE(replay.portfolio.shares() == 5);
+    REQUIRE(replay.other.cash() == 360'000);
+    REQUIRE(replay.other.shares() == 15);
+    // The other trader paid $100 a share earlier, so selling at $120 is a gain.
+    REQUIRE(replay.other.realized() == 10'000);
+    REQUIRE(replay.portfolio.realized() == 0);
+}
+
+TEST_CASE("a trade needs the other side to have enough")
+{
+    Timeline t{ 42 };
+    setPrice(t, 10, 1'000);
+    t.add(10, Buy{ 21 });   // the other trader only has 20 shares
+
+    const auto replay = t.replay(10);
+    REQUIRE_FALSE(replay.outcomes[0].applied);
+    REQUIRE(replay.outcomes[0].refusal == sim::Refusal::SellerShares);
+    REQUIRE(replay.portfolio.cash() == 100'000);
+    REQUIRE(replay.other.shares() == 20);
+}
+
+TEST_CASE("the other trader starts with no profit and can be given money")
+{
+    Timeline t{ 42 };
+    REQUIRE(t.replay(0).other.totalProfit(t.price(0)) == 0);
+
+    t.add(5, Deposit{ 100'000, true });
+    const auto replay = t.replay(5);
+    REQUIRE(replay.other.cash() == 400'000);
+    REQUIRE(replay.portfolio.cash() == 100'000);
+    REQUIRE(replay.other.totalProfit(t.price(0)) == 0);
+}
+
+TEST_CASE("world settings change where both traders start")
+{
+    Timeline t{ 42 };
+    t.setSettings({ 500'000, 0, 5 });
+
+    const auto replay = t.replay(0);
+    REQUIRE(replay.portfolio.cash() == 500'000);
+    REQUIRE(replay.other.shares() == 5);
+    REQUIRE(replay.portfolio.totalProfit(t.price(0)) == 0);
+
+    t.setSettings({ -1, 999'999'999, 5'000 });
+    REQUIRE(t.settings().yourCash == 0);
+    REQUIRE(t.settings().otherCash == sim::Settings::kMaxCash);
+    REQUIRE(t.settings().otherShares == sim::Settings::kMaxShares);
+}
+
+TEST_CASE("every curve shape starts at $100 and stays in range")
+{
+    for (int shape = 0; shape < sim::kShapeCount; ++shape)
+    {
+        Timeline t{ 42 };
+        t.regenerate(7, static_cast<sim::Shape>(shape));
+        REQUIRE(t.price(0) == 10'000);
+        for (int day = 0; day < Timeline::kDays; ++day)
+        {
+            REQUIRE(t.price(day) >= 1'000);
+            REQUIRE(t.price(day) <= 30'000);
+        }
+    }
+}
+
+TEST_CASE("shapes go where their names say")
+{
+    Timeline t{ 42 };
+    t.regenerate(42, sim::Shape::Rising);
+    REQUIRE(t.price(59) > t.price(0) + 3'000);
+    t.regenerate(42, sim::Shape::Dip);
+    REQUIRE(t.price(29) < t.price(0));
+    REQUIRE(t.price(29) < t.price(59));
+    t.regenerate(42, sim::Shape::Flat);
+    REQUIRE(t.price(59) == 10'000);
+}
+
+TEST_CASE("a saved world can be restored")
+{
+    const std::vector<Cents> prices(Timeline::kDays, 12'000);
+    Timeline t{ 42 };
+
+    REQUIRE(t.restore({ 500'000, 100'000, 3 }, prices, { { 4, Buy{ 2 } }, { 9, Sell{ 1 } } }));
+    REQUIRE(t.price(30) == 12'000);
+    REQUIRE(t.replay(59).portfolio.shares() == 1);
+}
+
+TEST_CASE("bad shared data is rejected and changes nothing")
+{
+    const std::vector<Cents> prices(Timeline::kDays, 12'000);
+    Timeline t{ 42 };
+    const Cents before = t.price(30);
+
+    std::vector<Cents> tooCheap = prices;
+    tooCheap[3] = 1;
+    REQUIRE_FALSE(t.restore({}, tooCheap, {}));
+    REQUIRE_FALSE(t.restore({}, { 12'000 }, {}));                           // too few days
+    REQUIRE_FALSE(t.restore({ -5, 0, 0 }, prices, {}));                     // negative cash
+    REQUIRE_FALSE(t.restore({}, prices, { { 60, Buy{ 1 } } }));             // no such day
+    REQUIRE_FALSE(t.restore({}, prices, { { 1, Buy{ 1'000'000 } } }));      // absurd quantity
+    REQUIRE_FALSE(t.restore({}, prices, { { 1, Deposit{ 5 } } }));          // odd deposit
+    REQUIRE(t.price(30) == before);
+    REQUIRE_FALSE(t.replay(59).portfolio.shares() > 0);
+}

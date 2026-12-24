@@ -22,6 +22,7 @@ export class Chart {
   private gesture: Gesture = { kind: 'none' };
   private range: Range = { low: 0, high: 1 };
   private hover?: number;
+  private samsSide = false; // Sam's view: buys and sales swap, and the average is Sam's
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -39,7 +40,8 @@ export class Chart {
     new ResizeObserver(() => this.draw()).observe(canvas);
   }
 
-  update(state: State, hideFuture: boolean) {
+  update(state: State, hideFuture: boolean, samsSide: boolean) {
+    this.samsSide = samsSide;
     this.state = state;
     this.hideFuture = hideFuture;
     this.draw();
@@ -148,11 +150,12 @@ export class Chart {
       ctx.fillText(`$${Math.round(cents / 100)}`, 8, y);
     }
 
-    if (state.shares > 0) {
-      const y = this.y(state.averageCost);
+    const me = state.traders[this.samsSide ? 1 : 0];
+    if (me.shares > 0) {
+      const y = this.y(me.averageCost);
       this.line(ctx, PAD.left, y, width - PAD.right, y, '#ffa100', 2);
       ctx.fillStyle = '#d98900';
-      ctx.fillText('your average', width - PAD.right - 74, y - 9);
+      ctx.fillText(this.samsSide ? "Sam's average" : 'your average', width - PAD.right - 80, y - 9);
     }
 
     for (let day = 1; day <= last; day++) {
@@ -168,11 +171,12 @@ export class Chart {
       const x = this.x(event.day);
       const y = this.y(state.prices[event.day]);
       if (event.type === 'deposit') {
+        if (event.toSam !== this.samsSide) continue;
         this.dot(ctx, x, height - PAD.bottom + 8, 6, '#ffcb00');
       } else if (!event.applied) {
         this.dot(ctx, x, y, 6, '#9a9a9a');
       } else {
-        const buy = event.type === 'buy';
+        const buy = (event.type === 'buy') !== this.samsSide;
         const side = buy ? 1 : -1; // buys point up from below, sales down from above
         ctx.fillStyle = buy ? '#00752c' : '#e62937';
         ctx.beginPath();

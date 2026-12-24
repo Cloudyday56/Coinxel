@@ -79,8 +79,6 @@ button small { display: block; font-size: 13px; opacity: 0.9; }
 }
 .quantity span { flex: 1; }
 
-#account div { display: flex; justify-content: space-between; padding: 3px 0; }
-#account .gap { margin-top: 8px; }
 .gain { color: var(--gain); }
 .loss { color: var(--loss); }
 
@@ -97,3 +95,29 @@ button small { display: block; font-size: 13px; opacity: 0.9; }
 #chart { display: block; width: 100%; height: 130px; margin-top: 8px; touch-action: none; }
 
 #loading { position: fixed; top: 45%; width: 100%; text-align: center; font-size: 24px; color: white; }
+
+#views { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; padding: 8px 10px 12px; }
+#views button { min-width: 84px; }
+#views button[aria-pressed='true'] { --fill: #6e82c8; }
+.why { margin: 8px 0 0; min-height: 1.2em; font-size: 13px; color: var(--loss); }
+#account table { width: 100%; border-collapse: collapse; }
+#account th { font-weight: normal; text-align: right; padding-bottom: 4px; }
+#account td { padding: 3px 0; }
+#account td + td { text-align: right; }
+#account tr.gap td { padding-top: 10px; }
+
+#world { position: fixed; top: 84px; left: 316px; width: 270px; max-height: calc(100vh - 100px); overflow-y: auto; z-index: 2; }
+#world h2 { margin: 10px 0 6px; }
+#world h2:first-child { margin-top: 0; }
+#shapes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 6px; }
+#shapes button { padding: 6px 4px; font-size: 14px; }
+#shapes button[aria-pressed='true'] { --fill: #6e82c8; }
+.field { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 6px; font-size: 14px; }
+.field input, #speed {
+  border: 2px solid #d9d2e8;
+  border-radius: 10px;
+  padding: 4px 6px;
+  color: var(--ink);
+  font: inherit;
+}
+.field input { width: 100px; text-align: right; }

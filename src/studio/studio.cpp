@@ -10,20 +10,32 @@ namespace {
 
 constexpr float kSecondsPerDay = 0.6f;
 
+// Looking across the island from behind each trader, or down on both.
+constexpr render::Viewpoint kViews[] = {
+    { 0.79f, 0.62f, 29.0f, { 0.0f, -3.4f, 0.0f } },     // overview
+    { -0.79f, 0.60f, 30.0f, { -0.5f, -3.4f, 0.5f } },   // you
+    { 2.36f, 0.60f, 30.0f, { 0.5f, -3.4f, -0.5f } },    // Sam
+};
+
 void animate(Studio& s, const sim::Outcome& o)
 {
+    using Scene = render::ExchangeScene;
     if (!o.applied) return;
+    const render::Holdings you{ o.cashAfter, o.sharesAfter };
+    const render::Holdings sam{ o.otherCashAfter, o.otherSharesAfter };
     if (const auto* buy = std::get_if<sim::Buy>(&o.event.action))
     {
-        s.scene.onBuy(o.price * buy->quantity, o.cashAfter, o.sharesAfter, buy->quantity);
+        s.scene.onTrade({ Scene::kYou, o.price * buy->quantity, buy->quantity, o.otherGain, you, sam });
     }
     else if (const auto* sell = std::get_if<sim::Sell>(&o.event.action))
     {
-        s.scene.onSell(o.price * sell->quantity, o.gain, o.cashAfter, o.sharesAfter, sell->quantity);
+        s.scene.onTrade({ Scene::kSam, o.price * sell->quantity, sell->quantity, o.gain, sam, you });
     }
     else
     {
-        s.scene.onDeposit(std::get<sim::Deposit>(o.event.action).amount, o.cashAfter);
+        const auto& deposit = std::get<sim::Deposit>(o.event.action);
+        s.scene.onDeposit(deposit.toOther ? Scene::kSam : Scene::kYou, deposit.amount,
+                          deposit.toOther ? sam.cash : you.cash);
     }
 }
 
@@ -37,7 +49,7 @@ void changed(Studio& s)
 
 Studio::Studio()
 {
-    camera.frame(-3.6f, 29.0f);   // leaves room for the timeline below the island
+    camera.frame(kViews[0].target.y, kViews[0].distance);
 }
 
 void goTo(Studio& s, int day, bool mayAnimate)
@@ -65,6 +77,11 @@ void togglePlay(Studio& s)
     s.dayTimer = 0.0f;
     if (s.playing && s.day == sim::Timeline::kDays - 1) goTo(s, 0);   // play again
     changed(s);
+}
+
+void setPerspective(Studio& s, Perspective perspective)
+{
+    s.camera.flyTo(kViews[static_cast<int>(perspective)]);
 }
 
 bool act(Studio& s, sim::Action action)
@@ -99,6 +116,7 @@ void removeEvent(Studio& s, int id)
 void reset(Studio& s)
 {
     s.seed = 42;
+    s.shape = sim::Shape::Random;
     s.timeline = sim::Timeline{ s.seed };
     s.beforeDrag.reset();
     s.day = 0;
@@ -109,14 +127,41 @@ void reset(Studio& s)
 
 void newCurve(Studio& s)
 {
-    s.timeline.regenerate(++s.seed);   // your trades stay, and are recalculated
+    s.timeline.regenerate(++s.seed, s.shape);   // your trades stay, and are recalculated
     changed(s);
 }
 
-void nudgePrice(Studio& s, sim::Cents delta)
+void setShape(Studio& s, sim::Shape shape)
 {
-    s.timeline.nudge(s.day, delta);
+    s.shape = shape;
+    s.timeline.regenerate(s.seed, shape);
+    s.scene.reset();
     changed(s);
+}
+
+void setSettings(Studio& s, sim::Settings settings)
+{
+    s.timeline.setSettings(settings);
+    s.scene.reset();
+    changed(s);
+}
+
+void setSpeed(Studio& s, float speed)
+{
+    s.speed = std::clamp(speed, 0.25f, 8.0f);
+    changed(s);
+}
+
+bool restore(Studio& s, sim::Settings settings, const std::vector<sim::Cents>& prices,
+             const std::vector<sim::Placed>& events)
+{
+    if (!s.timeline.restore(settings, prices, events)) return false;
+    s.beforeDrag.reset();
+    s.day = 0;
+    s.playing = false;
+    s.scene.reset();
+    changed(s);
+    return true;
 }
 
 void beginDrag(Studio& s)
@@ -142,7 +187,7 @@ void update(Studio& s)
     s.camera.update();
     if (s.playing)
     {
-        s.dayTimer += std::min(GetFrameTime(), 0.25f);
+        s.dayTimer += std::min(GetFrameTime(), 0.25f) * s.speed;
         if (s.dayTimer >= kSecondsPerDay)
         {
             s.dayTimer -= kSecondsPerDay;
@@ -156,15 +201,19 @@ void update(Studio& s)
 
 void drawWorld(Studio& s)
 {
-    const sim::Portfolio portfolio = s.timeline.replay(s.day).portfolio;
+    const sim::Replay replay = s.timeline.replay(s.day);
+    const render::Holdings traders[2] = {
+        { replay.portfolio.cash(), replay.portfolio.shares() },
+        { replay.other.cash(), replay.other.shares() },
+    };
     const sim::Cents price = s.timeline.price(s.day);
     const sim::Cents change = s.day > 0 ? price - s.timeline.price(s.day - 1) : 0;
 
     BeginMode3D(s.camera.camera());
-    s.scene.draw3D(portfolio.cash(), portfolio.shares());
+    s.scene.draw3D(traders);
     EndMode3D();
 
-    s.scene.drawLabels(s.camera.camera(), price, change, portfolio.cash(), portfolio.shares());
+    s.scene.drawLabels(s.camera.camera(), price, change, traders);
 }
 
 }  // namespace studio

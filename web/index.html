@@ -9,6 +9,12 @@
   <!-- The 3D world, drawn by C++. -->
   <canvas id="canvas" tabindex="-1"></canvas>
 
+  <nav class="card" id="views" aria-label="Whose view">
+    <button data-view="0">Overview</button>
+    <button data-view="1">You</button>
+    <button data-view="2">Sam</button>
+  </nav>
+
   <section class="card" id="trade">
     <h1>Coinxel</h1>
     <div class="row quantity">
@@ -25,15 +31,29 @@
     <div class="row">
       <button id="undo" class="plain">Undo</button>
       <button id="reset" class="plain">Reset</button>
-      <button id="newCurve" class="teal">New curve</button>
+      <button id="openWorld" class="teal" aria-expanded="false">World</button>
     </div>
-    <p class="legend">1 coin = $25 · 1 crate = 1 share<br>Right-drag to orbit · wheel to zoom</p>
+    <p id="why" class="why"></p>
+    <p class="legend">1 coin = $25 · 1 crate = 1 share<br>Right-drag to orbit · wheel to zoom<br>1 / 2 / 3 to change view</p>
+  </section>
+
+  <section class="card" id="world" hidden>
+    <h2>Shape of the price</h2>
+    <div id="shapes"></div>
+    <div class="row"><button id="newCurve" class="teal">Another one like this</button></div>
+
+    <h2>Who starts with what</h2>
+    <label class="field">Your cash $ <input id="yourCash" type="number" min="0" max="100000" step="100"></label>
+    <label class="field">Sam's cash $ <input id="samCash" type="number" min="0" max="100000" step="100"></label>
+    <label class="field">Sam's shares <input id="samShares" type="number" min="0" max="200" step="1"></label>
+
+    <div class="row"><button id="share" class="deposit">Copy link to this world</button></div>
   </section>
 
   <aside id="side">
     <section class="card" id="account"></section>
     <section class="card" id="trades" hidden>
-      <h2>Your trades</h2>
+      <h2>Trades</h2>
       <ul id="tradeList"></ul>
     </section>
   </aside>
@@ -46,6 +66,14 @@
       <strong id="date"></strong>
       <span id="dayNumber" class="muted"></span>
       <span class="spacer"></span>
+      <label>Speed
+        <select id="speed">
+          <option value="0.5">0.5×</option>
+          <option value="1" selected>1×</option>
+          <option value="2">2×</option>
+          <option value="4">4×</option>
+        </select>
+      </label>
       <label title="How many neighbouring days follow when you drag">
         Smooth <input id="radius" type="range" min="0" max="10" value="4">
       </label>

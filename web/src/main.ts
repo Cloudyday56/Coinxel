@@ -1,7 +1,8 @@
 import './style.css';
 import { Chart } from './chart';
-import { loadEngine, type State } from './engine';
+import { loadEngine, type Account, type State } from './engine';
 import { dollars, signed } from './format';
+import { openLink, shareLink } from './share';
 
 const $ = <T extends HTMLElement = HTMLButtonElement>(id: string) => document.getElementById(id) as T;
 
@@ -24,30 +25,51 @@ async function start() {
   const hideFuture = $<HTMLInputElement>('hideFuture');
   const chart = new Chart($<HTMLCanvasElement>('chart'), engine, () => Number(radiusInput.value));
   let state: State = engine.state();
+  // 0 overview, 1 you, 2 Sam. In Sam's view the buttons act as Sam.
+  let view = 0;
+  const asSam = () => view === 2;
 
   const quantity = () => Math.min(99, Math.max(1, Math.floor(Number(quantityInput.value)) || 1));
 
   function renderTradeButtons() {
     const n = quantity();
-    const total = dollars(state.price * n);
-    $('buy').innerHTML = `Buy ${n}<small>${total}</small>`;
-    $('sell').innerHTML = `Sell ${n}<small>${total}</small>`;
-    $('buy').disabled = state.cash < state.price * n;
-    $('sell').disabled = state.shares < n;
+    const total = state.price * n;
+    const me = state.traders[asSam() ? 1 : 0];
+    const them = state.traders[asSam() ? 0 : 1];
+    const them_ = asSam() ? 'You' : 'Sam';
+    const has = asSam() ? 'have' : 'has';
+    const who = asSam() ? 'Sam ' : '';
+    $('buy').innerHTML = `${who}${asSam() ? 'buys' : 'Buy'} ${n}<small>${dollars(total)}</small>`;
+    $('sell').innerHTML = `${who}${asSam() ? 'sells' : 'Sell'} ${n}<small>${dollars(total)}</small>`;
+    $('buy').disabled = me.cash < total || them.shares < n;
+    $('sell').disabled = me.shares < n || them.cash < total;
+    $('deposit').textContent = asSam() ? 'Give Sam $1,000' : 'Add $1,000';
+    // Say so when it is the other side that cannot trade.
+    const why: string[] = [];
+    if (me.cash >= total && them.shares < n) why.push(`${them_} only ${has} ${them.shares} to sell`);
+    if (me.shares >= n && them.cash < total) why.push(`${them_} only ${has} ${dollars(them.cash)}`);
+    $('why').textContent = why.join(' · ');
   }
 
   function renderAccount() {
-    const row = (label: string, value: string, tone = 0, extra = '') =>
-      `<div class="${extra}"><span>${label}</span><span class="${tone > 0 ? 'gain' : tone < 0 ? 'loss' : ''}">${value}</span></div>`;
-    $('account').innerHTML = [
-      row('Cash', dollars(state.cash)),
-      row('Shares', String(state.shares)),
-      row('Average cost', state.shares > 0 ? dollars(state.averageCost) : '–'),
-      row('Unrealized P/L', signed(state.unrealized), state.unrealized, 'gap'),
-      row('Realized P/L', signed(state.realized), state.realized),
-      row('Total P/L', signed(state.totalProfit), state.totalProfit),
-      row('Money put in', dollars(state.deposited), 0, 'gap'),
-    ].join('');
+    // The overview compares both traders; a trader's view shows only theirs.
+    const columns = view === 0 ? [0, 1] : [view - 1];
+    const row = (label: string, value: (a: Account) => string, tone?: (a: Account) => number, extra = '') =>
+      `<tr class="${extra}"><td>${label}</td>` +
+      columns.map((i) => {
+        const t = tone ? tone(state.traders[i]) : 0;
+        return `<td class="${t > 0 ? 'gain' : t < 0 ? 'loss' : ''}">${value(state.traders[i])}</td>`;
+      }).join('') + '</tr>';
+    $('account').innerHTML = '<table><tr><th></th>' +
+      columns.map((i) => `<th>${['You', 'Sam'][i]}</th>`).join('') + '</tr>' +
+      row('Cash', (a) => dollars(a.cash)) +
+      row('Shares', (a) => String(a.shares)) +
+      row('Average cost', (a) => (a.shares > 0 ? dollars(a.averageCost) : '–')) +
+      row('Unrealized P/L', (a) => signed(a.unrealized), (a) => a.unrealized, 'gap') +
+      row('Realized P/L', (a) => signed(a.realized), (a) => a.realized) +
+      row('Total P/L', (a) => signed(a.totalProfit), (a) => a.totalProfit) +
+      row('Money put in', (a) => dollars(a.deposited), undefined, 'gap') +
+      '</table>';
   }
 
   function renderTrades() {
@@ -56,11 +78,16 @@ async function start() {
       const item = document.createElement('li');
       if (!event.applied) {
         item.className = 'skipped';
-        item.title = event.type === 'buy' ? 'Not enough cash on that day' : 'Not enough shares on that day';
+        const buyerIsSam = event.type === 'sell';
+        item.title = event.refusal === 'cash'
+          ? `${buyerIsSam ? 'Sam' : 'You'} did not have the cash that day`
+          : `${buyerIsSam ? 'You' : 'Sam'} did not have the shares that day`;
       }
+      // Told from the viewed trader's side.
+      const bought = (event.type === 'buy') !== asSam();
       const what = event.type === 'deposit'
-        ? 'Added $1,000'
-        : `${event.type === 'buy' ? 'Bought' : 'Sold'} ${event.quantity} @ ${dollars(event.price)}`;
+        ? `${event.toSam ? 'Sam got' : 'Added'} $1,000`
+        : `${asSam() ? 'Sam ' : ''}${bought ? 'bought' : 'sold'} ${event.quantity} @ ${dollars(event.price)}`;
 
       const go = document.createElement('button');
       go.className = 'go';
@@ -83,13 +110,14 @@ async function start() {
     renderTradeButtons();
     renderAccount();
     renderTrades();
+    renderWorld();
     $('undo').disabled = state.events.length === 0;
     $('play').textContent = state.playing ? 'Pause' : 'Play';
     $('back').disabled = state.day === 0;
     $('forward').disabled = state.day === dates.length - 1;
     $('date').textContent = dates[state.day];
     $('dayNumber').textContent = `day ${state.day + 1} of ${dates.length}`;
-    chart.update(state, hideFuture.checked);
+    chart.update(state, hideFuture.checked, asSam());
   }
 
   const setQuantity = (n: number) => {
@@ -101,12 +129,77 @@ async function start() {
   quantityInput.oninput = renderTradeButtons;
   quantityInput.onchange = () => setQuantity(quantity());
 
-  $('buy').onclick = () => engine.buy(quantity());
-  $('sell').onclick = () => engine.sell(quantity());
-  $('deposit').onclick = () => engine.deposit();
+  // Events are stored from your side, so Sam buying is you selling.
+  $('buy').onclick = () => (asSam() ? engine.sell(quantity()) : engine.buy(quantity()));
+  $('sell').onclick = () => (asSam() ? engine.buy(quantity()) : engine.sell(quantity()));
+  $('deposit').onclick = () => engine.deposit(asSam());
+
+  const viewButtons = [...document.querySelectorAll<HTMLButtonElement>('#views button')];
+  function setView(next: number) {
+    view = next;
+    engine.setView(view);
+    viewButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(i === view)));
+    render();
+  }
+  viewButtons.forEach((b, i) => (b.onclick = () => setView(i)));
   $('undo').onclick = () => engine.undo();
   $('reset').onclick = () => engine.reset();
   $('newCurve').onclick = () => engine.newCurve();
+
+  // ---- the World panel: curve shape, starting money, sharing ----
+  const shapeNames = ['Random', 'Rising', 'Falling', 'Dip', 'Peak', 'Waves', 'Flat'];
+  const shapeButtons = shapeNames.map((name, i) => {
+    const button = document.createElement('button');
+    button.textContent = name;
+    button.onclick = () => engine.setShape(i);
+    return button;
+  });
+  $('shapes').replaceChildren(...shapeButtons);
+
+  const showWorld = (open: boolean) => {
+    $('world').hidden = !open;
+    $('openWorld').setAttribute('aria-expanded', String(open));
+  };
+  $('openWorld').onclick = () => showWorld(Boolean($('world').hidden));
+
+  const applySettings = () => {
+    const read = (id: string) => Math.max(0, Number($<HTMLInputElement>(id).value) || 0);
+    engine.setSettings(Math.round(read('yourCash') * 100), Math.round(read('samCash') * 100),
+      Math.floor(read('samShares')));
+  };
+  for (const id of ['yourCash', 'samCash', 'samShares']) $<HTMLInputElement>(id).onchange = applySettings;
+
+  $('share').onclick = async () => {
+    const link = shareLink(engine.state());
+    history.replaceState(null, '', link);
+    try {
+      await navigator.clipboard.writeText(link);
+      $('share').textContent = 'Link copied!';
+    } catch {
+      window.prompt('Copy this link', link); // the clipboard is not always allowed
+    }
+    setTimeout(() => ($('share').textContent = 'Copy link to this world'), 2000);
+  };
+
+  const speed = $<HTMLSelectElement>('speed');
+  speed.onchange = () => {
+    engine.setSpeed(Number(speed.value));
+    speed.blur();
+  };
+
+  function renderWorld() {
+    shapeButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(i === state.shape)));
+    $<HTMLInputElement>('yourCash').value = String(state.yourCash / 100);
+    $<HTMLInputElement>('samCash').value = String(state.samCash / 100);
+    $<HTMLInputElement>('samShares').value = String(state.samShares);
+  }
+
+  // Open a shared world now, and if another link is pasted into this tab.
+  const open = () => {
+    if (!openLink(engine)) alert('That world link is damaged, so it was not loaded.');
+  };
+  window.addEventListener('hashchange', open);
+  open();
   $('back').onclick = () => engine.step(-1);
   $('forward').onclick = () => engine.step(1);
   $('play').onclick = () => engine.togglePlay();
@@ -120,8 +213,13 @@ async function start() {
   };
   onKey = (e) => {
     if (e.target instanceof HTMLInputElement && e.target.type === 'number') return;
+    if (e.target instanceof HTMLSelectElement) return;
+    if (e.key === 'Escape') showWorld(false);
     const actions: Record<string, () => void> = {
       ' ': () => engine.togglePlay(),
+      '1': () => setView(0),
+      '2': () => setView(1),
+      '3': () => setView(2),
       ArrowLeft: () => engine.step(-1),
       ArrowRight: () => engine.step(1),
       ArrowUp: () => nudge(200),
@@ -132,6 +230,8 @@ async function start() {
     e.preventDefault();
     action();
   };
+
+  setView(0);
 
   // The C++ counts its changes; redraw the page only when that number moves.
   let seen = -1;

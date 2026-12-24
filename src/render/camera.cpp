@@ -21,8 +21,27 @@ void OrbitCamera::frame(float targetHeight, float distance)
     reposition();
 }
 
+void OrbitCamera::flyTo(const Viewpoint& goal)
+{
+    goal_ = goal;
+    flying_ = true;
+}
+
 void OrbitCamera::update()
 {
+    // Dragging or zooming takes over from a flight.
+    if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT) || GetMouseWheelMove() != 0.0f) flying_ = false;
+    if (flying_)
+    {
+        // Cover a share of what is left each frame: fast at first, then gentle.
+        const float share = 1.0f - std::exp(-5.0f * GetFrameTime());
+        yaw_ += std::remainder(goal_.yaw - yaw_, 2.0f * PI) * share;   // the short way round
+        pitch_ += (goal_.pitch - pitch_) * share;
+        distance_ += (goal_.distance - distance_) * share;
+        camera_.target.x += (goal_.target.x - camera_.target.x) * share;
+        camera_.target.y += (goal_.target.y - camera_.target.y) * share;
+        camera_.target.z += (goal_.target.z - camera_.target.z) * share;
+    }
     if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT))
     {
         const Vector2 mouse = GetMouseDelta();

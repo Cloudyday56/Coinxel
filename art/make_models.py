@@ -7,6 +7,7 @@ Blender is Z-up. The exporter converts to raylib's Y-up, so Blender's -Y is rayl
 """
 import math
 import random
+import sys
 from pathlib import Path
 
 import bmesh
@@ -96,6 +97,40 @@ def island():
     m.export("island")
 
 
+def exchange_island():
+    """The studio's island: you and Sam in opposite corners, the market between."""
+    random.seed(5)
+    m = Model()
+
+    def cube(x, y, z, shades):
+        m.box((x, y, z), (1, 1, 1), random.choice(shades), bevel=0.07)
+
+    grass = ("78C454", "6DB84B", "83CD5E", "74BF50")
+    yours = ("E3BE7E", "D9B272", "EBC98C")
+    sams = ("C9AEE0", "BEA2D8", "D4BCE8")
+    paving = ("B9B6C4", "ACA9B8", "C5C2CF")
+    dirt = ("9A6A45", "8C5F3E", "A5744D")
+    stone = ("8A8580", "7C7772", "96918B")
+    for x in range(-5, 6):
+        for y in range(-5, 6):
+            edge = max(abs(x), abs(y))
+            if abs(x) <= 2 and abs(y) <= 1:
+                top = paving
+            elif x <= 0 and y <= 0:
+                top = yours
+            elif x >= 0 and y >= 0:
+                top = sams
+            else:
+                top = grass
+            cube(x, y, -0.5, top)
+            cube(x, y, -1.5, dirt)
+            if edge <= 4 and random.random() < 0.9:
+                cube(x, y, -2.5, dirt if edge > 2 else stone)
+            if edge <= 2 or (edge == 3 and random.random() < 0.4):
+                cube(x, y, -3.5, stone)
+    m.export("exchange")
+
+
 def market():
     """A market stall. Its front faces -Y and it stands on height 0."""
     random.seed(4)
@@ -142,8 +177,10 @@ def crate():
     m.export("crate")
 
 
-island()
-market()
-coin()
-crate()
+# Name models after "--" to rebuild only those.
+builders = {"island": island, "exchange": exchange_island, "market": market,
+            "coin": coin, "crate": crate}
+wanted = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else list(builders)
+for name in wanted:
+    builders[name]()
 print("MODELS DONE")

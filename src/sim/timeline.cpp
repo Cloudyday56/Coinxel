@@ -7,20 +7,124 @@
 
 namespace sim {
 
+namespace {
+
+// Shares go from seller to buyer and money the other way, all or nothing.
+Refusal trade(Portfolio& buyer, Portfolio& seller, Cents price, int quantity)
+{
+    if (buyer.cash() < price * quantity) return Refusal::BuyerCash;
+    if (seller.shares() < quantity) return Refusal::SellerShares;
+    for (int i = 0; i < quantity; ++i)
+    {
+        // Neither can fail after the checks above.
+        static_cast<void>(buyer.buy(price));
+        static_cast<void>(seller.sell(price));
+    }
+    return Refusal::None;
+}
+
+}  // namespace
+
+namespace {
+
+// Each shape is a few (day, price) points joined by straight lines.
+struct Point
+{
+    int day;
+    Cents price;
+};
+
+std::vector<Point> pointsFor(Shape shape)
+{
+    switch (shape)
+    {
+    case Shape::Rising: return { { 0, 10'000 }, { 59, 16'000 } };
+    case Shape::Falling: return { { 0, 10'000 }, { 59, 5'500 } };
+    case Shape::Dip: return { { 0, 10'000 }, { 29, 6'500 }, { 59, 12'500 } };
+    case Shape::Peak: return { { 0, 10'000 }, { 29, 15'000 }, { 59, 9'000 } };
+    case Shape::Waves:
+        return { { 0, 10'000 }, { 7, 12'500 }, { 22, 7'500 }, { 37, 12'500 },
+                 { 52, 7'500 }, { 59, 10'000 } };
+    default: return { { 0, 10'000 }, { 59, 10'000 } };
+    }
+}
+
+Cents along(const std::vector<Point>& points, int day)
+{
+    for (std::size_t i = 1; i < points.size(); ++i)
+    {
+        const Point a = points[i - 1];
+        const Point b = points[i];
+        if (day <= b.day) return a.price + (b.price - a.price) * (day - a.day) / (b.day - a.day);
+    }
+    return points.back().price;
+}
+
+}  // namespace
+
 Timeline::Timeline(std::uint64_t seed)
 {
     regenerate(seed);
 }
 
-void Timeline::regenerate(std::uint64_t seed)
+void Timeline::regenerate(std::uint64_t seed, Shape shape)
 {
     PriceModel model{ seed };
+    const std::vector<Point> points = pointsFor(shape);
     prices_.clear();
     for (int day = 0; day < kDays; ++day)
     {
-        prices_.push_back(model.price());
+        // A shape gets a third of the random walk's wobble; Flat gets none.
+        const Cents wobble = model.price() - PriceModel::kStartPrice;
+        Cents value = model.price();
+        if (shape == Shape::Flat) value = PriceModel::kStartPrice;
+        else if (shape != Shape::Random) value = along(points, day) + wobble / 3;
+        prices_.push_back(std::clamp(value, PriceModel::kMinPrice, PriceModel::kMaxPrice));
         for (int i = 0; i < 3; ++i) model.step();   // a day moves more than one tick
     }
+}
+
+void Timeline::setSettings(Settings settings)
+{
+    settings_.yourCash = std::clamp<Cents>(settings.yourCash, 0, Settings::kMaxCash);
+    settings_.otherCash = std::clamp<Cents>(settings.otherCash, 0, Settings::kMaxCash);
+    settings_.otherShares = std::clamp<std::int64_t>(settings.otherShares, 0, Settings::kMaxShares);
+}
+
+bool Timeline::restore(Settings settings, const std::vector<Cents>& prices,
+                       const std::vector<Placed>& events)
+{
+    const auto within = [](auto value, auto low, auto high) { return value >= low && value <= high; };
+    if (!within(settings.yourCash, Cents{ 0 }, Settings::kMaxCash)) return false;
+    if (!within(settings.otherCash, Cents{ 0 }, Settings::kMaxCash)) return false;
+    if (!within(settings.otherShares, std::int64_t{ 0 }, Settings::kMaxShares)) return false;
+    if (prices.size() != static_cast<std::size_t>(kDays) || events.size() > kMaxEvents) return false;
+    for (Cents value : prices)
+    {
+        if (!within(value, PriceModel::kMinPrice, PriceModel::kMaxPrice)) return false;
+    }
+    for (const Placed& placed : events)
+    {
+        if (!within(placed.day, 0, kDays - 1)) return false;
+        if (const Buy* buy = std::get_if<Buy>(&placed.action))
+        {
+            if (!within(buy->quantity, 1, kMaxQuantity)) return false;
+        }
+        else if (const Sell* sell = std::get_if<Sell>(&placed.action))
+        {
+            if (!within(sell->quantity, 1, kMaxQuantity)) return false;
+        }
+        else if (std::get<Deposit>(placed.action).amount != kDepositAmount)
+        {
+            return false;
+        }
+    }
+
+    settings_ = settings;
+    prices_ = prices;
+    events_.clear();
+    for (const Placed& placed : events) add(placed.day, placed.action);
+    return true;
 }
 
 void Timeline::nudge(int day, Cents delta, int radius)
@@ -61,36 +165,35 @@ Replay Timeline::replay(int day) const
     std::ranges::stable_sort(ordered, {}, &Event::day);
 
     Replay result;
-    Portfolio& portfolio = result.portfolio;
+    result.portfolio = Portfolio{ settings_.yourCash, 0, 0 };
+    result.other = Portfolio{ settings_.otherCash, settings_.otherShares, PriceModel::kStartPrice };
+    Portfolio& you = result.portfolio;
+    Portfolio& other = result.other;
     for (const Event& event : ordered)
     {
         if (event.day > day) break;
 
         const Cents today = price(event.day);
-        const Cents realizedBefore = portfolio.realized();
-        bool applied = true;
+        const Cents realizedBefore = you.realized();
+        const Cents otherBefore = other.realized();
+        Refusal refusal = Refusal::None;
         if (const Buy* buy = std::get_if<Buy>(&event.action))
         {
-            applied = portfolio.cash() >= today * buy->quantity;
-            for (int i = 0; applied && i < buy->quantity; ++i)
-            {
-                applied = portfolio.buy(today) == TradeResult::Ok;
-            }
+            refusal = trade(you, other, today, buy->quantity);
         }
         else if (const Sell* sell = std::get_if<Sell>(&event.action))
         {
-            applied = portfolio.shares() >= sell->quantity;
-            for (int i = 0; applied && i < sell->quantity; ++i)
-            {
-                applied = portfolio.sell(today) == TradeResult::Ok;
-            }
+            refusal = trade(other, you, today, sell->quantity);
         }
         else
         {
-            portfolio.deposit(std::get<Deposit>(event.action).amount);
+            const Deposit& deposit = std::get<Deposit>(event.action);
+            (deposit.toOther ? other : you).deposit(deposit.amount);
         }
-        result.outcomes.push_back({ event, applied, today, portfolio.realized() - realizedBefore,
-                                    portfolio.cash(), portfolio.shares() });
+        result.outcomes.push_back({ event, refusal == Refusal::None, refusal, today,
+                                    you.realized() - realizedBefore,
+                                    other.realized() - otherBefore,
+                                    you.cash(), you.shares(), other.cash(), other.shares() });
     }
     return result;
 }

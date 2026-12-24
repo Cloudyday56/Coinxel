@@ -4,77 +4,18 @@
 #include <cmath>
 
 #include "text.hpp"
+#include "toolkit.hpp"
 
 namespace render {
 namespace {
 
-constexpr sim::Cents kCentsPerCoin = 2'500;   // one coin is $25
 constexpr int kMaxCoins = 200;                // most coins drawn in your pile
 constexpr int kMaxCrates = 27;
 constexpr int kMaxFlyingCoins = 12;           // per trade
-constexpr int kMaxFlyingCrates = 8;
 
 constexpr Vector3 kMarket = { 2.6f, 0.0f, -2.6f };
 constexpr Vector3 kCounter = { 2.6f, 1.2f, -1.9f };   // front of the stall
 constexpr Vector3 kYourLabel = { -4.6f, 0.2f, 4.6f };
-
-// raylib draws models in flat color by default. This adds one "sun" so that
-// faces pointing different ways get different brightness.
-#ifdef __EMSCRIPTEN__   // the browser (WebGL) uses an older shader language
-const char* kVertexShader = R"(#version 100
-attribute vec3 vertexPosition;
-attribute vec3 vertexNormal;
-uniform mat4 mvp;
-uniform mat4 matNormal;
-varying vec3 normal;
-void main()
-{
-    normal = vec3(matNormal * vec4(vertexNormal, 0.0));
-    gl_Position = mvp * vec4(vertexPosition, 1.0);
-})";
-
-const char* kFragmentShader = R"(#version 100
-precision mediump float;
-varying vec3 normal;
-uniform vec4 colDiffuse;
-void main()
-{
-    vec3 n = normalize(normal);
-    float sun = max(dot(n, normalize(vec3(0.35, 0.85, 0.55))), 0.0);
-    float sky = 0.5 + 0.5 * n.y;
-    gl_FragColor = vec4(colDiffuse.rgb * (0.42 + 0.16 * sky + 0.50 * sun), 1.0);
-})";
-#else
-const char* kVertexShader = R"(#version 330
-in vec3 vertexPosition;
-in vec3 vertexNormal;
-uniform mat4 mvp;
-uniform mat4 matNormal;
-out vec3 normal;
-void main()
-{
-    normal = vec3(matNormal * vec4(vertexNormal, 0.0));
-    gl_Position = mvp * vec4(vertexPosition, 1.0);
-})";
-
-const char* kFragmentShader = R"(#version 330
-in vec3 normal;
-uniform vec4 colDiffuse;
-out vec4 finalColor;
-void main()
-{
-    vec3 n = normalize(normal);
-    float sun = max(dot(n, normalize(vec3(0.35, 0.85, 0.55))), 0.0);
-    float sky = 0.5 + 0.5 * n.y;
-    finalColor = vec4(colDiffuse.rgb * (0.42 + 0.16 * sky + 0.50 * sun), 1.0);
-})";
-#endif
-
-// Coins needed to show an amount, rounding up so any cash shows at least one.
-int coinsFor(sim::Cents amount)
-{
-    return static_cast<int>((amount + kCentsPerCoin - 1) / kCentsPerCoin);
-}
 
 // Your coins stand in stacks of 10, five stacks to a row.
 Vector3 coinSlot(int index)
@@ -95,33 +36,11 @@ Vector3 crateSlot(int index)
              2.6f + 0.8f * (float)((index / 3) % 3) };
 }
 
-Model loadModel(const char* name, Shader shader)
-{
-    const std::string path = std::string(GetApplicationDirectory()) + "assets/models/" + name;
-    Model model = LoadModel(path.c_str());
-    for (int i = 0; i < model.materialCount; ++i)
-    {
-        model.materials[i].shader = shader;
-    }
-    return model;
-}
-
-// Text centered on a point of the 3D world, on a rounded background.
-void drawTag(const Camera3D& camera, Vector3 at, const std::string& text, float size,
-             Color color, float lift = 0.0f)
-{
-    const Vector2 screen = GetWorldToScreen(at, camera);
-    const float width = textWidth(text, size) + 20.0f;
-    const Rectangle box = { screen.x - width / 2, screen.y - size / 2 - 4 - lift, width, size + 8 };
-    DrawRectangleRounded(box, 0.6f, 8, Fade(RAYWHITE, 0.92f));
-    drawText(text, box.x + 10, box.y + 4, size, color);
-}
-
 }  // namespace
 
 Scene::Scene()
 {
-    shader_ = LoadShaderFromMemory(kVertexShader, kFragmentShader);
+    shader_ = loadLitShader();
     island_ = loadModel("island.glb", shader_);
     market_ = loadModel("market.glb", shader_);
     coin_ = loadModel("coin.glb", shader_);
@@ -137,35 +56,26 @@ Scene::~Scene()
     UnloadShader(shader_);
 }
 
-void Scene::onBuy(sim::Cents total, sim::Cents cashAfter, std::int64_t sharesAfter, int quantity)
+void Scene::onBuy(sim::Cents price, sim::Cents cashAfter, std::int64_t sharesAfter)
 {
     // Coins go from your pile to the market, then a crate comes to you.
-    const int count = std::clamp(coinsFor(total), 1, kMaxFlyingCoins);
+    const int count = std::clamp(coinsFor(price), 1, kMaxFlyingCoins);
     for (int i = 0; i < count; ++i)
     {
         flights_.push_back({ Item::Coin, coinSlot(coinsFor(cashAfter) + i), kCounter,
                              0.05f * (float)i, 0.7f });
     }
-    const int crates = std::min(quantity, kMaxFlyingCrates);
-    for (int i = 0; i < crates; ++i)
-    {
-        flights_.push_back({ Item::Crate, kCounter, crateSlot((int)sharesAfter - crates + i),
-                             0.45f + 0.08f * (float)i, 0.8f, 0.0f, true });
-    }
-    popups_.push_back({ "Paid " + sim::formatDollars(total), DARKBLUE });
+    flights_.push_back({ Item::Crate, kCounter, crateSlot((int)sharesAfter - 1),
+                         0.45f, 0.8f, 0.0f, true });
+    popups_.push_back({ "Paid " + sim::formatDollars(price), DARKBLUE });
 }
 
-void Scene::onSell(sim::Cents total, sim::Cents gain, sim::Cents cashAfter, std::int64_t sharesAfter,
-                   int quantity)
+void Scene::onSell(sim::Cents price, sim::Cents gain, sim::Cents cashAfter, std::int64_t sharesAfter)
 {
     // A crate goes to the market, then coins come back to you.
-    for (int i = 0; i < std::min(quantity, kMaxFlyingCrates); ++i)
-    {
-        flights_.push_back({ Item::Crate, crateSlot((int)sharesAfter + i), kCounter,
-                             0.08f * (float)i, 0.7f });
-    }
+    flights_.push_back({ Item::Crate, crateSlot((int)sharesAfter), kCounter, 0.0f, 0.7f });
 
-    const int count = std::clamp(coinsFor(total), 1, kMaxFlyingCoins);
+    const int count = std::clamp(coinsFor(price), 1, kMaxFlyingCoins);
     for (int i = 0; i < count; ++i)
     {
         flights_.push_back({ Item::Coin, kCounter, coinSlot(coinsFor(cashAfter) - count + i),
@@ -311,14 +221,8 @@ void Scene::drawLabels(const Camera3D& camera, sim::Cents price, sim::Cents last
     for (std::size_t i = 0; i < popups_.size(); ++i)
     {
         const Popup& p = popups_[i];
-        // Messages created at the same moment stack instead of overlapping.
-        int below = 0;
-        for (std::size_t j = 0; j < i; ++j)
-        {
-            if (popups_[j].age - p.age < 0.05f) ++below;
-        }
         drawTag(camera, { -2.5f, 2.6f, 1.5f }, p.text, 26, Fade(p.color, std::min(1.0f, 1.8f - p.age)),
-                p.age * 40.0f + 36.0f * (float)below);
+                p.age * 40.0f);
     }
 }
 

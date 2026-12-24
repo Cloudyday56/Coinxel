@@ -1,5 +1,6 @@
 // Web entry point. C++ owns the world and draws it; the HTML page calls the
 // functions bound at the bottom of this file.
+#include <cmath>
 #include <string>
 #include <variant>
 
@@ -58,11 +59,25 @@ val dates()
     return result;
 }
 
+// One trader's numbers, at the current price.
+val account(const sim::Portfolio& p, sim::Cents price)
+{
+    val result = val::object();
+    result.set("cash", number(p.cash()));
+    result.set("shares", number(p.shares()));
+    result.set("averageCost", number(p.averageCost()));
+    result.set("unrealized", number(p.unrealized(price)));
+    result.set("realized", number(p.realized()));
+    result.set("totalProfit", number(p.totalProfit(price)));
+    result.set("deposited", number(p.deposited()));
+    return result;
+}
+
 // A snapshot of everything the page shows.
 val state()
 {
     const sim::Timeline& timeline = world->timeline;
-    const sim::Portfolio now = timeline.replay(world->day).portfolio;
+    const sim::Replay now = timeline.replay(world->day);
     const sim::Cents price = timeline.price(world->day);
 
     val prices = val::array();
@@ -80,6 +95,13 @@ val state()
         event.set("applied", o.applied);
         event.set("price", number(o.price));
         event.set("gain", number(o.gain));
+        event.set("otherGain", number(o.otherGain));
+        const char* refusal = o.refusal == sim::Refusal::BuyerCash      ? "cash"
+                              : o.refusal == sim::Refusal::SellerShares ? "shares"
+                                                                        : "";
+        event.set("refusal", std::string(refusal));
+        const auto* added = std::get_if<sim::Deposit>(&o.event.action);
+        event.set("toSam", added != nullptr && added->toOther);
         if (const auto* buy = std::get_if<sim::Buy>(&o.event.action))
         {
             event.set("type", std::string("buy"));
@@ -101,17 +123,25 @@ val state()
     val result = val::object();
     result.set("day", world->day);
     result.set("playing", world->playing);
+    result.set("speed", world->speed);
+    result.set("shape", static_cast<int>(world->shape));
+    result.set("yourCash", number(timeline.settings().yourCash));
+    result.set("samCash", number(timeline.settings().otherCash));
+    result.set("samShares", number(timeline.settings().otherShares));
     result.set("price", number(price));
-    result.set("cash", number(now.cash()));
-    result.set("shares", number(now.shares()));
-    result.set("averageCost", number(now.averageCost()));
-    result.set("unrealized", number(now.unrealized(price)));
-    result.set("realized", number(now.realized()));
-    result.set("totalProfit", number(now.totalProfit(price)));
-    result.set("deposited", number(now.deposited()));
+    val traders = val::array();   // you, then Sam
+    traders.call<void>("push", account(now.portfolio, price));
+    traders.call<void>("push", account(now.other, price));
+    result.set("traders", traders);
     result.set("prices", prices);
     result.set("events", events);
     return result;
+}
+
+// True if a number from the page is a whole number in this range.
+bool whole(double value, double low, double high)
+{
+    return value >= low && value <= high && value == std::floor(value);   // false for NaN
 }
 
 bool validQuantity(int quantity)
@@ -129,7 +159,8 @@ bool sell(int quantity)
     return validQuantity(quantity) && studio::act(*world, sim::Sell{ quantity });
 }
 
-void deposit() { studio::act(*world, sim::Deposit{ studio::kDeposit }); }
+void deposit(bool toSam) { studio::act(*world, sim::Deposit{ studio::kDeposit, toSam }); }
+void setView(int view) { studio::setPerspective(*world, static_cast<studio::Perspective>(view)); }
 void setDay(int day) { world->playing = false; studio::goTo(*world, day, false); }
 void step(int days) { world->playing = false; studio::goTo(*world, world->day + days); }
 void togglePlay() { studio::togglePlay(*world); }
@@ -137,6 +168,49 @@ void undo() { studio::undo(*world); }
 void removeEvent(int id) { studio::removeEvent(*world, id); }
 void reset() { studio::reset(*world); }
 void newCurve() { studio::newCurve(*world); }
+void setShape(int shape)
+{
+    if (shape >= 0 && shape < sim::kShapeCount) studio::setShape(*world, static_cast<sim::Shape>(shape));
+}
+void setSpeed(double speed) { studio::setSpeed(*world, static_cast<float>(speed)); }
+void setSettings(double yourCash, double samCash, double samShares)
+{
+    if (!whole(yourCash, 0, 1e12) || !whole(samCash, 0, 1e12) || !whole(samShares, 0, 1e9)) return;
+    studio::setSettings(*world, { static_cast<sim::Cents>(yourCash), static_cast<sim::Cents>(samCash),
+                                  static_cast<std::int64_t>(samShares) });
+}
+
+// Loads a shared world. settings: your cash, Sam's cash, Sam's shares.
+// events: four numbers each: day, kind (0 buy, 1 sell, 2 deposit), quantity, to Sam.
+bool load(val settingsList, val priceList, val eventList)
+{
+    const auto s = emscripten::convertJSArrayToNumberVector<double>(settingsList);
+    const auto p = emscripten::convertJSArrayToNumberVector<double>(priceList);
+    const auto e = emscripten::convertJSArrayToNumberVector<double>(eventList);
+    if (s.size() != 3 || e.size() % 4 != 0 || e.size() > 4 * sim::Timeline::kMaxEvents) return false;
+    if (!whole(s[0], 0, 1e12) || !whole(s[1], 0, 1e12) || !whole(s[2], 0, 1e9)) return false;
+
+    std::vector<sim::Cents> prices;
+    for (double value : p)
+    {
+        if (!whole(value, 0, 1e12)) return false;
+        prices.push_back(static_cast<sim::Cents>(value));
+    }
+    std::vector<sim::Placed> events;
+    for (std::size_t i = 0; i < e.size(); i += 4)
+    {
+        if (!whole(e[i], 0, 1e6) || !whole(e[i + 1], 0, 2) || !whole(e[i + 2], 0, 1e6)) return false;
+        const int day = static_cast<int>(e[i]);
+        const int quantity = static_cast<int>(e[i + 2]);
+        if (e[i + 1] == 0) events.push_back({ day, sim::Buy{ quantity } });
+        else if (e[i + 1] == 1) events.push_back({ day, sim::Sell{ quantity } });
+        else events.push_back({ day, sim::Deposit{ studio::kDeposit, e[i + 3] != 0 } });
+    }
+    return studio::restore(*world,
+                           { static_cast<sim::Cents>(s[0]), static_cast<sim::Cents>(s[1]),
+                             static_cast<std::int64_t>(s[2]) },
+                           prices, events);
+}
 void beginDrag() { studio::beginDrag(*world); }
 void endDrag() { studio::endDrag(*world); }
 void dragPrice(int day, double cents, int radius)
@@ -155,6 +229,7 @@ EMSCRIPTEN_BINDINGS(coinxel)
     emscripten::function("buy", &buy);
     emscripten::function("sell", &sell);
     emscripten::function("deposit", &deposit);
+    emscripten::function("setView", &setView);
     emscripten::function("setDay", &setDay);
     emscripten::function("step", &step);
     emscripten::function("togglePlay", &togglePlay);
@@ -162,6 +237,10 @@ EMSCRIPTEN_BINDINGS(coinxel)
     emscripten::function("removeEvent", &removeEvent);
     emscripten::function("reset", &reset);
     emscripten::function("newCurve", &newCurve);
+    emscripten::function("setShape", &setShape);
+    emscripten::function("setSpeed", &setSpeed);
+    emscripten::function("setSettings", &setSettings);
+    emscripten::function("load", &load);
     emscripten::function("beginDrag", &beginDrag);
     emscripten::function("dragPrice", &dragPrice);
     emscripten::function("endDrag", &endDrag);

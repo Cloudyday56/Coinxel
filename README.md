@@ -42,12 +42,17 @@ npm run build      # static site in web/dist
 ```
 C++ runs in the browser; TypeScript draws the panels and the chart. There is no backend.
 
+- You trade with Sam, who is on the other side of every trade. Sam starts with $3,000
+  and 20 shares. Switch between Overview, You and Sam (keys 1, 2, 3); in Sam's view the
+  buttons act as Sam.
+- **World** picks the curve's shape and who starts with what, and copies a link that
+  reopens the same world. The link holds everything; nothing is stored on a server.
 - Drag the price line to reshape the curve. Click or drag elsewhere to move through time.
 - Choose a number of shares, then Buy or Sell on the current day. Remove any trade from the list.
 - Space plays, Left/Right step a day, Up/Down nudge the price.
 - Trades are stored as dated events and replayed (`src/sim/timeline.cpp`), so editing
   the past always gives correct numbers. A trade that can no longer happen is skipped.
 
-### Desktop apps
-- `coinxel_studio`: the same world in a window, for debugging the C++ in CLion.
-- `coinxel`: the original desktop MVP, tagged `mvp` in git.
+### Desktop app
+`coinxel` is the original desktop MVP, tagged `mvp` in git. In CLion, only `coinxel` and
+`coinxel_tests` are meant to be run; the other targets are libraries and build steps.

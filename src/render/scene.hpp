@@ -19,10 +19,8 @@ public:
     Scene(const Scene&) = delete;              // a copy would unload twice
     Scene& operator=(const Scene&) = delete;
 
-    // 'total' is the money that changes hands.
-    void onBuy(sim::Cents total, sim::Cents cashAfter, std::int64_t sharesAfter, int quantity = 1);
-    void onSell(sim::Cents total, sim::Cents gain, sim::Cents cashAfter, std::int64_t sharesAfter,
-                int quantity = 1);
+    void onBuy(sim::Cents price, sim::Cents cashAfter, std::int64_t sharesAfter);
+    void onSell(sim::Cents price, sim::Cents gain, sim::Cents cashAfter, std::int64_t sharesAfter);
     void onDeposit(sim::Cents amount, sim::Cents cashAfter);
     void reset();
     void update(float seconds);
