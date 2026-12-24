@@ -10,6 +10,7 @@ class OrbitCamera
 public:
     OrbitCamera();
     void update();
+    void frame(float targetHeight, float distance);   // sets the view
     const Camera3D& camera() const { return camera_; }
 
 private:

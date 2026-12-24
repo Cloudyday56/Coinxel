@@ -6,52 +6,10 @@
 #include "raygui.h"
 #include "raylib.h"
 #include "text.hpp"
+#include "widgets.hpp"
 
 namespace render {
 namespace {
-
-constexpr Color kInk = { 62, 52, 90, 255 };
-constexpr Color kPanel = { 255, 250, 240, 235 };
-
-// Green for a gain, red for a loss.
-Color profitColor(sim::Cents amount)
-{
-    if (amount > 0) return DARKGREEN;
-    if (amount < 0) return MAROON;
-    return kInk;
-}
-
-std::string formatProfit(sim::Cents amount)
-{
-    return (amount > 0 ? "+" : "") + sim::formatDollars(amount);
-}
-
-// One line of the panel: label on the left, value right-aligned.
-void drawRow(float left, float y, const char* label, const std::string& value, Color color)
-{
-    constexpr float width = 290.0f;
-    drawText(label, left, y, 22, kInk);
-    drawText(value, left + width - textWidth(value, 22), y, 22, color);
-}
-
-void drawPanel(const sim::Portfolio& p, sim::Cents price)
-{
-    const float left = (float)GetScreenWidth() - 318.0f;
-    DrawRectangleRounded({ left - 14, 14, 318, 236 }, 0.12f, 8, kPanel);
-
-    const std::string average =
-        p.shares() > 0 ? sim::formatDollars(p.averageCost()) : std::string("-");
-
-    drawRow(left, 24, "Cash", sim::formatDollars(p.cash()), kInk);
-    drawRow(left, 54, "Shares", std::to_string(p.shares()), kInk);
-    drawRow(left, 84, "Average cost", average, kInk);
-    drawRow(left, 124, "Unrealized P/L", formatProfit(p.unrealized(price)),
-            profitColor(p.unrealized(price)));
-    drawRow(left, 154, "Realized P/L", formatProfit(p.realized()), profitColor(p.realized()));
-    drawRow(left, 184, "Total P/L", formatProfit(p.totalProfit(price)),
-            profitColor(p.totalProfit(price)));
-    drawRow(left, 218, "Money put in", sim::formatDollars(p.deposited()), kInk);
-}
 
 // A line chart of recent prices, with a gold line at your average cost.
 void drawChart(const sim::Portfolio& p, const std::deque<sim::Cents>& history)
@@ -92,25 +50,6 @@ void drawChart(const sim::Portfolio& p, const std::deque<sim::Cents>& history)
     }
 }
 
-// raygui handles the click and the label. We paint a rounded shape behind it.
-bool button(Rectangle bounds, const char* text, Color fill, bool enabled = true)
-{
-    const bool hover = enabled && CheckCollisionPointRec(GetMousePosition(), bounds);
-    const bool down = hover && IsMouseButtonDown(MOUSE_BUTTON_LEFT);
-    if (!enabled) fill = Color{ 190, 190, 200, 255 };
-    else if (hover) fill = ColorBrightness(fill, 0.15f);
-    if (down) bounds.y += 3;   // pressed in
-
-    DrawRectangleRounded({ bounds.x, bounds.y + 4, bounds.width, bounds.height }, 0.5f, 8,
-                         down ? BLANK : ColorBrightness(fill, -0.35f));
-    DrawRectangleRounded(bounds, 0.5f, 8, fill);
-
-    if (!enabled) GuiSetState(STATE_DISABLED);
-    const bool clicked = GuiButton(bounds, text) != 0;
-    GuiSetState(STATE_NORMAL);
-    return clicked;
-}
-
 }  // namespace
 
 void initHud()
@@ -136,10 +75,14 @@ HudActions drawHud(const sim::Portfolio& portfolio, const std::deque<sim::Cents>
     drawText("Coinxel", 18, 12, 44, kInk);
     if (paused) drawText("paused", 170, 26, 24, MAROON);
     drawText("1 coin = $25     1 crate = 1 share", 18, (float)GetScreenHeight() - 58, 20, kInk);
-    drawText("Right-drag: orbit     Wheel: zoom     Esc: quit",
-             18, (float)GetScreenHeight() - 32, 20, kInk);
+#ifdef __EMSCRIPTEN__
+    const char* help = "Right-drag: orbit     Wheel: zoom";
+#else
+    const char* help = "Right-drag: orbit     Wheel: zoom     Esc: quit";
+#endif
+    drawText(help, 18, (float)GetScreenHeight() - 32, 20, kInk);
 
-    drawPanel(portfolio, price);
+    drawAccountPanel(portfolio, price);
     drawChart(portfolio, history);
 
     HudActions actions;

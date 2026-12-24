@@ -14,6 +14,13 @@ OrbitCamera::OrbitCamera()
     reposition();
 }
 
+void OrbitCamera::frame(float targetHeight, float distance)
+{
+    camera_.target.y = targetHeight;
+    distance_ = distance;
+    reposition();
+}
+
 void OrbitCamera::update()
 {
     if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT))

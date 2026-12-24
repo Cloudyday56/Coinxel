@@ -1,4 +1,8 @@
 build/
+build-web/
 cmake-build-*/
 .idea/
 .vs/
+web/node_modules/
+web/dist/
+web/public/wasm/

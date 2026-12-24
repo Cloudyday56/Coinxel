@@ -8,7 +8,7 @@
 using sim::Cents;
 using sim::PriceModel;
 
-static std::vector<Cents> firstPrices(PriceModel model, int count)
+static std::vector<Cents> firstPrices(PriceModel model, const int count)
 {
     std::vector<Cents> prices;
     for (int i = 0; i < count; ++i)

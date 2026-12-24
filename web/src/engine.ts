@@ -1,0 +1,77 @@
+// The C++ side of Coinxel, loaded as WebAssembly. These types describe the
+// functions bound in src/web/main_web.cpp. All money is in whole cents.
+
+export interface TradeEvent {
+  id: number;
+  day: number;
+  type: 'buy' | 'sell' | 'deposit';
+  quantity: number;
+  price: number;
+  gain: number;
+  applied: boolean;
+}
+
+export interface State {
+  day: number;
+  playing: boolean;
+  price: number;
+  cash: number;
+  shares: number;
+  averageCost: number;
+  unrealized: number;
+  realized: number;
+  totalProfit: number;
+  deposited: number;
+  prices: number[];
+  events: TradeEvent[];
+}
+
+export interface Engine {
+  version(): number;
+  dates(): string[];
+  state(): State;
+  buy(quantity: number): boolean;
+  sell(quantity: number): boolean;
+  deposit(): void;
+  setDay(day: number): void;
+  step(days: number): void;
+  togglePlay(): void;
+  undo(): void;
+  removeEvent(id: number): void;
+  reset(): void;
+  newCurve(): void;
+  beginDrag(): void;
+  dragPrice(day: number, cents: number, radius: number): void;
+  endDrag(): void;
+}
+
+type Factory = (options: object) => Promise<Engine>;
+
+declare global {
+  interface Window {
+    createCoinxel?: Factory;
+  }
+}
+
+function loadScript(src: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = src;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error(`Could not load ${src}`));
+    document.head.append(script);
+  });
+}
+
+export async function loadEngine(canvas: HTMLCanvasElement): Promise<Engine> {
+  // Make the canvas opaque. Otherwise see-through pixels (soft text edges) mix
+  // with the page's blue background and the colors come out wrong.
+  const getContext = canvas.getContext.bind(canvas) as (type: string, options?: object) => any;
+  canvas.getContext = ((type: string, options?: object) =>
+    getContext(type, { ...options, alpha: false })) as typeof canvas.getContext;
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault()); // right-drag orbits
+
+  const folder = `${import.meta.env.BASE_URL}wasm/`;
+  await loadScript(`${folder}coinxel.js`);
+  return window.createCoinxel!({ canvas, locateFile: (file: string) => folder + file });
+}

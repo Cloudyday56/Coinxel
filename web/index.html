@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Coinxel</title>
+</head>
+<body>
+  <!-- The 3D world, drawn by C++. -->
+  <canvas id="canvas" tabindex="-1"></canvas>
+
+  <section class="card" id="trade">
+    <h1>Coinxel</h1>
+    <div class="row quantity">
+      <span>Shares</span>
+      <button id="less" class="small" aria-label="Fewer shares">−</button>
+      <input id="quantity" type="number" min="1" max="99" value="1">
+      <button id="more" class="small" aria-label="More shares">+</button>
+    </div>
+    <div class="row">
+      <button id="buy" class="buy">Buy</button>
+      <button id="sell" class="sell">Sell</button>
+    </div>
+    <div class="row"><button id="deposit" class="deposit">Add $1,000</button></div>
+    <div class="row">
+      <button id="undo" class="plain">Undo</button>
+      <button id="reset" class="plain">Reset</button>
+      <button id="newCurve" class="teal">New curve</button>
+    </div>
+    <p class="legend">1 coin = $25 · 1 crate = 1 share<br>Right-drag to orbit · wheel to zoom</p>
+  </section>
+
+  <aside id="side">
+    <section class="card" id="account"></section>
+    <section class="card" id="trades" hidden>
+      <h2>Your trades</h2>
+      <ul id="tradeList"></ul>
+    </section>
+  </aside>
+
+  <section class="card" id="timeline">
+    <div class="row controls">
+      <button id="back" class="time">‹ Day</button>
+      <button id="play" class="time">Play</button>
+      <button id="forward" class="time">Day ›</button>
+      <strong id="date"></strong>
+      <span id="dayNumber" class="muted"></span>
+      <span class="spacer"></span>
+      <label title="How many neighbouring days follow when you drag">
+        Smooth <input id="radius" type="range" min="0" max="10" value="4">
+      </label>
+      <label><input id="hideFuture" type="checkbox"> Hide future</label>
+    </div>
+    <canvas id="chart"></canvas>
+    <p class="muted hint">Drag the line to reshape prices. Click or drag anywhere else to move through time.</p>
+  </section>
+
+  <p id="loading">Building your world…</p>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
