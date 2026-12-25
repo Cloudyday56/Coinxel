@@ -1,6 +1,7 @@
 // The price curve. Dragging the line reshapes it; dragging elsewhere moves through time.
 import type { Engine, State } from './engine';
-import { dollars, short } from './format';
+import { dollars, short, signed } from './format';
+import { optionName } from './options';
 
 const PAD = { left: 70, right: 12, top: 16, bottom: 26 };
 const GRAB_DISTANCE = 14; // pixels from the line that count as grabbing it
@@ -57,9 +58,14 @@ export class Chart {
     this.draw();
   }
 
-  // Only your own view has one: Sam never goes short.
-  private marginLine(state: State) {
-    return this.samsSide ? 0 : state.traders[0].marginLine;
+  // Only your own view has these: Sam never owes anything or holds options.
+  private marginLines(state: State) {
+    const me = state.traders[0];
+    return this.samsSide ? [] : [me.marginAbove, me.marginBelow].filter((price) => price > 0);
+  }
+
+  private strikes(state: State) {
+    return this.samsSide ? [] : state.options.map((option) => option.strike);
   }
 
   private lastShown(state: State) {
@@ -216,11 +222,15 @@ export class Chart {
       const shown = state.prices.slice(0, last + 1);
       const low = Math.min(...shown);
       let high = Math.max(...shown);
-      // Make room for the margin line, unless it is so far up it would flatten the curve.
-      const line = this.marginLine(state);
-      if (line > high && line <= high * 3) high = line;
-      const room = Math.max(1000, (high - low) * 0.35) * this.zoom;
-      this.range = { low: Math.max(0, low - room), high: high + room };
+      // Make room for margin lines and strikes, unless one is so far away it
+      // would flatten the curve.
+      let bottom = low;
+      for (const level of [...this.marginLines(state), ...this.strikes(state)]) {
+        if (level > high && level <= high * 3) high = level;
+        if (level < bottom && level >= low / 3) bottom = level;
+      }
+      const room = Math.max(1000, (high - bottom) * 0.35) * this.zoom;
+      this.range = { low: Math.max(0, bottom - room), high: high + room };
     }
 
     ctx.font = "12px 'Sniglet', sans-serif";
@@ -242,20 +252,46 @@ export class Chart {
       ctx.fillText(label, width - PAD.right - 80, y - 9);
     }
 
-    const margin = this.marginLine(state);
-    if (margin > 0) {
+    for (const margin of this.marginLines(state)) {
       ctx.fillStyle = colour('--loss');
       ctx.textAlign = 'right';
-      if (margin <= this.range.high) {
+      if (margin <= this.range.high && margin >= this.range.low) {
         const y = this.y(margin);
         ctx.setLineDash([9, 7]);
         this.line(ctx, PAD.left, y, width - PAD.right, y, colour('--loss'), 2);
         ctx.setLineDash([]);
         ctx.fillText(`margin call at ${dollars(margin)}`, width - PAD.right, y + 10);
       } else {
-        ctx.fillText(`margin call at ${dollars(margin)} ↑`, width - PAD.right, PAD.top);
+        const up = margin > this.range.high;
+        ctx.fillText(`margin call at ${dollars(margin)} ${up ? '↑' : '↓'}`, width - PAD.right,
+          up ? PAD.top : height - PAD.bottom - 8);
       }
       ctx.textAlign = 'left';
+    }
+
+    // Labels that would land on the same spot are stacked instead.
+    const used = new Map<string, number>();
+    const stack = (x: number, y: number) => {
+      const key = `${Math.round(x / 40)},${Math.round(y / 12)}`;
+      const count = used.get(key) ?? 0;
+      used.set(key, count + 1);
+      return count * 13;
+    };
+
+    // Each open option: its strike, from the day it began to the day it expires.
+    if (!this.samsSide) {
+      for (const option of state.options) {
+        const tone = option.call ? '#2f9e62' : '#d9555c';
+        const y = this.y(option.strike);
+        const from = this.x(option.opened);
+        const to = this.x(option.expiry);
+        ctx.setLineDash([3, 5]);
+        this.line(ctx, from, y, to, y, tone, 2);
+        ctx.setLineDash([]);
+        this.line(ctx, to, y - 9, to, y + 9, tone, 3);
+        ctx.fillStyle = tone;
+        ctx.fillText(`${option.written ? 'sold ' : ''}${optionName(option)}`, from + 6, y - 9 - stack(from, y));
+      }
     }
 
     for (let day = 1; day <= last; day++) {
@@ -275,6 +311,8 @@ export class Chart {
         this.dot(ctx, x, height - PAD.bottom + 8, 6, '#ffcb00');
       } else if (!event.applied) {
         this.dot(ctx, x, y, 6, '#9a9a9a');
+      } else if (event.type !== 'buy' && event.type !== 'sell') {
+        if (!this.samsSide) this.dot(ctx, x, y, 5, event.call ? '#2f9e62' : '#d9555c');
       } else {
         const buy = (event.type === 'buy') !== this.samsSide;
         const side = buy ? 1 : -1; // buys point up from below, sales down from above
@@ -285,6 +323,24 @@ export class Chart {
         ctx.lineTo(x + 8, y + 19 * side);
         ctx.fill();
         if (event.quantity > 1) ctx.fillText(`×${event.quantity}`, x + 10, y + 15 * side);
+      }
+    }
+
+    // Where options ran out: what they paid, on their last day.
+    if (!this.samsSide) {
+      for (const end of state.settlements) {
+        if (end.day - 1 > last || (this.hideFuture && end.day > state.day)) continue;
+        const ex = this.x(end.day - 1);
+        const ey = this.y(state.prices[end.day - 1]);
+        ctx.fillStyle = end.gain > 0 ? colour('--gain') : muted;
+        ctx.beginPath();
+        ctx.moveTo(ex, ey - 7);
+        ctx.lineTo(ex + 7, ey);
+        ctx.lineTo(ex, ey + 7);
+        ctx.lineTo(ex - 7, ey);
+        ctx.fill();
+        const text = end.amount !== 0 ? signed(end.amount) : end.day > state.day ? 'expires' : 'expired';
+        ctx.fillText(text, ex + 10, ey + 12 + stack(ex, ey));
       }
     }
 

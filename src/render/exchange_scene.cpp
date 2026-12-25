@@ -19,9 +19,12 @@ constexpr float kShowTrade = 2.2f;   // seconds that BUYER and SELLER stay up
 
 constexpr Vector3 kCounter = { 0.0f, 1.25f, 0.7f };   // front of the stall
 
-// The lender's vault stands in the near corner, between the two sides.
-constexpr Vector3 kVault = { 5.4f, 0.0f, 5.4f };
-constexpr Vector3 kVaultDoor = { 5.4f, 1.0f, 6.9f };
+// The lender's vault and the option desk stand in the near corner, between the two sides.
+constexpr Vector3 kVault = { 6.7f, 0.0f, 3.0f };
+constexpr Vector3 kVaultDoor = { 6.7f, 1.0f, 4.5f };
+constexpr Vector3 kDesk = { 3.4f, 0.0f, 6.0f };
+constexpr Vector3 kDeskTop = { 3.4f, 1.3f, 6.5f };
+constexpr int kMaxTickets = 18;
 constexpr float kAlarm = 1.6f;   // seconds of red flashing after a margin call
 
 // Sam's side mirrors yours through the middle of the island.
@@ -106,6 +109,13 @@ Vector3 crateSlot(int trader, int index)
                             3.6f + 0.85f * (float)((index / 2) % 6) });
 }
 
+// Your option tickets stand in rows of six in front of the desk.
+Vector3 ticketSlot(int index)
+{
+    index = std::clamp(index, 0, kMaxTickets - 1);
+    return { 1.6f + 0.72f * (float)(index % 6), 0.45f + 0.9f * (float)(index / 6), 8.0f };
+}
+
 // Along an arc from a to b. t runs from 0 to 1.
 Vector3 arc(Vector3 a, Vector3 b, float t, float height)
 {
@@ -128,11 +138,15 @@ ExchangeScene::ExchangeScene()
     crate_ = loadModel("crate_voxel.glb", shader_);
     owed_ = loadModel("crate_owed.glb", shader_);
     vault_ = loadModel("vault.glb", shader_);
+    desk_ = loadModel("option_desk.glb", shader_);
+    const char* slips[] = { "ticket_call.glb", "ticket_put.glb", "ticket_sold_call.glb", "ticket_sold_put.glb" };
+    for (int i = 0; i < 4; ++i) tickets_[i] = loadModel(slips[i], shader_);
 }
 
 ExchangeScene::~ExchangeScene()
 {
-    for (Model* model : { &floors_[0], &floors_[1], &markets_[0], &markets_[1], &coin_, &crate_, &owed_, &vault_ })
+    for (Model* model : { &floors_[0], &floors_[1], &markets_[0], &markets_[1], &coin_, &crate_, &owed_, &vault_, &desk_,
+                          &tickets_[0], &tickets_[1], &tickets_[2], &tickets_[3] })
     {
         UnloadModel(*model);
     }
@@ -220,28 +234,92 @@ void ExchangeScene::onTrade(const Trade& t)
     tradeAge_ = 0.0f;
 }
 
+ExchangeScene::Item ExchangeScene::itemFor(Ticket ticket)
+{
+    if (ticket.written) return ticket.call ? Item::SoldCall : Item::SoldPut;
+    return ticket.call ? Item::Call : Item::Put;
+}
+
 void ExchangeScene::onForcedCover(const ForcedCover& call)
 {
-    // The money leaves your mountain and the owed shares go back to the vault.
-    const int coins = std::clamp(coinsFor(call.total), 1, kMaxRainingCoins / 3);
+    // The money leaves your mountain: for shares to the vault, for options to the desk.
     const int left = std::max(0, coinsFor(call.after.cash));
-    for (int i = 0; i < coins; ++i)
-    {
-        flights_.push_back({ Item::Coin, coinSlot(call.trader, left + i), kVaultDoor,
-                             0.02f * (float)i, 1.4f, -1, true });
-    }
-    for (int i = 0; i < std::min(call.quantity, kMaxFlyingCrates); ++i)
-    {
-        flights_.push_back({ Item::Owed, crateSlot(call.trader, i), kVaultDoor,
-                             0.3f + 0.08f * (float)i, 1.4f, -1, true });
-    }
+    int next = left;
+    const auto pay = [&](sim::Cents total, Vector3 to) {
+        const int coins = std::clamp(coinsFor(total), 1, kMaxRainingCoins / 3);
+        for (int i = 0; i < coins; ++i)
+        {
+            flights_.push_back({ Item::Coin, coinSlot(call.trader, next++), to,
+                                 0.02f * (float)i, 1.4f, -1, true });
+        }
+    };
     popups_.clear();   // nothing should hide this
     popups_.push_back({ call.trader, "MARGIN CALL!", RED });
-    popups_.push_back({ call.trader, "Bought back " + std::to_string(call.quantity) + " for "
-                                         + sim::formatDollars(call.total), MAROON });
+    if (call.quantity > 0)
+    {
+        pay(call.total, kVaultDoor);
+        for (int i = 0; i < std::min(call.quantity, kMaxFlyingCrates); ++i)
+        {
+            flights_.push_back({ Item::Owed, crateSlot(call.trader, i), kVaultDoor,
+                                 0.3f + 0.08f * (float)i, 1.4f, -1, true });
+        }
+        popups_.push_back({ call.trader, "Bought back " + std::to_string(call.quantity) + " for "
+                                             + sim::formatDollars(call.total), MAROON });
+    }
+    if (!call.boughtBack.empty())
+    {
+        pay(call.optionTotal, kDeskTop);
+        for (int i = 0; i < (int)call.boughtBack.size() && i < kMaxTickets; ++i)
+        {
+            flights_.push_back({ itemFor(call.boughtBack[i]), ticketSlot((int)call.after.tickets.size() + i),
+                                 kDeskTop, 0.05f * (float)i, 1.2f, -1, false, false, 0.0f, 2.0f });
+        }
+        popups_.push_back({ call.trader, "Options closed for " + sim::formatDollars(call.optionTotal), MAROON });
+    }
     if (call.gain < 0) popups_.push_back({ call.trader, sim::formatDollars(call.gain) + " loss", MAROON });
     buyer_ = -1;
     alarm_ = kAlarm;
+}
+
+void ExchangeScene::onOption(const OptionNews& news)
+{
+    const int held = (int)news.after.tickets.size();
+    const int count = std::min((int)news.tickets.size(), kMaxTickets);
+    for (int i = 0; i < count; ++i)
+    {
+        const float delay = 0.07f * (float)i;
+        const Item item = itemFor(news.tickets[i]);
+        if (news.arriving)
+        {
+            flights_.push_back({ item, kDeskTop, ticketSlot(held - count + i), delay, 0.8f, kYou,
+                                 false, false, 0.0f, 1.5f });
+        }
+        else
+        {
+            flights_.push_back({ item, ticketSlot(held + i), kDeskTop, delay, 0.8f, -1,
+                                 false, false, 0.0f, 1.5f });
+        }
+    }
+
+    // Coins between the desk and your mountain.
+    const int coins = news.money == 0 ? 0
+        : std::clamp(coinsFor(std::abs(news.money)), 1, kMaxRainingCoins / 3);
+    const int mine = std::max(0, coinsFor(news.after.cash));
+    for (int i = 0; i < coins; ++i)
+    {
+        const float delay = 0.025f * (float)i;
+        if (news.money > 0)
+        {
+            flights_.push_back({ Item::Coin, kDeskTop, coinSlot(kYou, mine - coins + i), delay, 1.1f, kYou,
+                                 false, true, 0.0f, 3.0f });
+        }
+        else
+        {
+            flights_.push_back({ Item::Coin, coinSlot(kYou, mine + i), kDeskTop, delay, 1.1f, -1,
+                                 false, false, 0.0f, 3.0f });
+        }
+    }
+    popups_.push_back({ kYou, news.message, news.money > 0 ? DARKGREEN : news.money < 0 ? DARKBLUE : DARKGRAY });
 }
 
 void ExchangeScene::onDeposit(int trader, sim::Cents amount, sim::Cents cashAfter)
@@ -295,7 +373,8 @@ int ExchangeScene::incoming(Item item, int trader) const
 
 void ExchangeScene::drawItem(Item item, Vector3 position, float spin) const
 {
-    const Model& model = item == Item::Coin ? coin_ : item == Item::Crate ? crate_ : owed_;
+    const Model* models[] = { &coin_, &crate_, &owed_, &tickets_[0], &tickets_[1], &tickets_[2], &tickets_[3] };
+    const Model& model = *models[static_cast<int>(item)];
     DrawModelEx(model, position, { 1.0f, 0.0f, 0.0f }, spin, { 1.0f, 1.0f, 1.0f }, WHITE);
 }
 
@@ -304,6 +383,16 @@ void ExchangeScene::draw3D(const Holdings (&traders)[2]) const
     DrawModel(floors_[theme_], { 0.0f, 0.0f, 0.0f }, 1.0f, WHITE);
     DrawModel(markets_[theme_], { 0.0f, 0.0f, 0.0f }, 1.0f, WHITE);
     DrawModel(vault_, kVault, 1.0f, WHITE);
+    DrawModel(desk_, kDesk, 1.0f, WHITE);
+
+    // Your options, apart from any still on their way.
+    const std::vector<Ticket>& tickets = traders[kYou].tickets;
+    const int coming = incoming(Item::Call, kYou) + incoming(Item::Put, kYou)
+                       + incoming(Item::SoldCall, kYou) + incoming(Item::SoldPut, kYou);
+    for (int i = 0; i < std::min((int)tickets.size() - coming, kMaxTickets); ++i)
+    {
+        drawItem(itemFor(tickets[i]), ticketSlot(i), 0.0f);
+    }
 
     for (int trader : { kYou, kSam })
     {
@@ -340,7 +429,7 @@ void ExchangeScene::draw3D(const Holdings (&traders)[2]) const
         if (t <= 0.0f && !f.viaMarket) continue;   // not yet falling
 
         Vector3 position;
-        if (!f.viaMarket) position = arc(f.from, f.to, t, 0.0f);
+        if (!f.viaMarket) position = arc(f.from, f.to, t, f.lift);
         else if (t < 0.5f) position = arc(f.from, kCounter, t * 2.0f, 3.2f);
         else position = arc(kCounter, f.to, t * 2.0f - 1.0f, 3.2f);
         drawItem(f.item, position, f.viaMarket ? t * 720.0f : 0.0f);
@@ -365,8 +454,7 @@ void ExchangeScene::drawLabels(const Camera3D& camera, sim::Cents price, sim::Ce
     // The price tag floating over the market, with an arrow for the last move.
     const Color color = lastChange > 0 ? DARKGREEN : lastChange < 0 ? MAROON : DARKGRAY;
     const std::string priceText = "1 share: " + sim::formatDollars(price);
-    // The dark theme's screen is taller than the striped awning.
-    Vector2 top = GetWorldToScreen({ 0.0f, theme_ == 1 ? 5.1f : 4.5f, 0.0f }, camera);
+    Vector2 top = GetWorldToScreen({ 0.0f, 4.5f, 0.0f }, camera);
     top.y = std::max(top.y, 108.0f);   // stay clear of the page's view buttons
     const float width = textWidth(priceText, 30) + 58.0f;
     const float left = top.x - width / 2;
@@ -394,6 +482,13 @@ void ExchangeScene::drawLabels(const Camera3D& camera, sim::Cents price, sim::Ce
         }
     }
     drawTag(camera, { kVault.x, 2.9f, kVault.z }, "LENDER", 20, DARKGRAY);
+    drawTag(camera, { kDesk.x, 3.0f, kDesk.z }, "OPTIONS", 20, DARKGRAY);
+    if ((int)traders[kYou].tickets.size() > kMaxTickets)
+    {
+        drawTag(camera, ticketSlot(kMaxTickets - 1),
+                "+" + std::to_string((int)traders[kYou].tickets.size() - kMaxTickets) + " options",
+                20, DARKGRAY, 30.0f);
+    }
 
     for (int trader : { kYou, kSam })
     {

@@ -4,23 +4,62 @@
 export interface TradeEvent {
   id: number;
   day: number;
-  type: 'buy' | 'sell' | 'deposit';
+  type: 'buy' | 'sell' | 'deposit' | 'option' | 'close' | 'exercise';
   quantity: number;
   price: number;
   gain: number; // your gain
   otherGain: number; // Sam's gain
-  refusal: '' | 'cash' | 'shares' | 'margin'; // why it could not happen
+  refusal: '' | 'cash' | 'shares' | 'margin' | 'late' | 'gone' | 'worthless'; // why it could not happen
+  amount: number; // what an option action paid you (negative: you paid)
+  ref: number; // for 'close' and 'exercise': the id of the 'option' event
+  call?: boolean; // these four are set for anything about an option
+  written?: boolean;
+  strike?: number;
+  days?: number;
   toSam: boolean; // for deposits
   applied: boolean;
   sharesAfter: number; // yours; negative when you owe shares
 }
 
-// The lender buying back everything you owe because the price rose too far.
+// Everything you owe being closed by force: borrowed shares and sold options.
 export interface MarginCall {
   day: number;
   shares: number;
+  options: number;
   price: number;
+  cost: number;
   gain: number;
+}
+
+export interface OptionHolding {
+  id: number;
+  call: boolean;
+  written: boolean;
+  strike: number;
+  opened: number;
+  expiry: number; // the last day it can be used
+  quantity: number;
+  paid: number; // premium paid, or received if written
+  value: number; // what it is worth today
+  payout: number; // what using it today would pay
+}
+
+// An option that reached the end. `day` is the first day it is gone.
+export interface Settlement {
+  day: number;
+  call: boolean;
+  written: boolean;
+  strike: number;
+  quantity: number;
+  price: number;
+  amount: number;
+  gain: number;
+}
+
+export interface Quote {
+  premium: number;
+  expiry: number;
+  refusal: string;
 }
 
 export interface Account {
@@ -31,7 +70,9 @@ export interface Account {
   realized: number;
   totalProfit: number;
   deposited: number;
-  marginLine: number; // price that forces a buy-back; 0 when not short
+  optionValue: number; // options you own minus those you sold
+  marginAbove: number; // a price this high forces a buy-back; 0 if none
+  marginBelow: number; // or this low
 }
 
 export interface State {
@@ -42,11 +83,14 @@ export interface State {
   yourCash: number;
   samCash: number;
   samShares: number;
+  jumpiness: number;
   price: number;
   traders: [Account, Account]; // you, then Sam
   prices: number[];
   events: TradeEvent[];
   calls: MarginCall[];
+  options: OptionHolding[];
+  settlements: Settlement[];
 }
 
 export interface Engine {
@@ -66,7 +110,12 @@ export interface Engine {
   newCurve(): void;
   setShape(shape: number): void;
   setSpeed(speed: number): void;
-  setSettings(yourCash: number, samCash: number, samShares: number): void;
+  setSettings(yourCash: number, samCash: number, samShares: number, jumpiness: number): void;
+  checkTrade(isSell: boolean, quantity: number): string; // '' if it would work
+  quote(call: boolean, written: boolean, strike: number, days: number, quantity: number): Quote | null;
+  openOption(call: boolean, written: boolean, strike: number, days: number, quantity: number): boolean;
+  closeOption(id: number): boolean;
+  exercise(id: number): boolean;
   load(settings: number[], prices: number[], events: number[]): boolean;
   beginDrag(): void;
   dragPrice(day: number, cents: number, radius: number): void;

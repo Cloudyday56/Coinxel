@@ -389,3 +389,140 @@ TEST_CASE("a price jump can leave a debt")
     REQUIRE(replay.calls[0].cashAfter == -100'000);
     REQUIRE(replay.portfolio.totalProfit(t.price(2)) == -200'000);
 }
+
+using sim::CloseOption;
+using sim::Exercise;
+using sim::OpenOption;
+using sim::Refusal;
+
+// A $100 strike, 10 days, buying by default.
+static OpenOption callOf(int quantity, bool written = false) { return { true, written, 10'000, 10, quantity }; }
+static OpenOption putOf(int quantity, bool written = false) { return { false, written, 10'000, 10, quantity }; }
+
+TEST_CASE("option premiums follow price, strike and time")
+{
+    REQUIRE(sim::premium(true, 10'000, 10'000, 10, 2) == 252);
+    REQUIRE(sim::premium(false, 10'000, 10'000, 10, 2) == 252);   // equal at the strike
+    REQUIRE(sim::premium(true, 10'000, 10'000, 20, 2) > 252);     // more time
+    REQUIRE(sim::premium(true, 10'000, 10'000, 10, 4) > 252);     // jumpier
+    REQUIRE(sim::premium(true, 13'000, 10'000, 0, 2) == 3'000);   // no time left
+    REQUIRE(sim::premium(false, 13'000, 10'000, 0, 2) == 0);
+    REQUIRE(sim::premium(true, 100, 100'000'000, 5, 1) == 1);     // never free
+}
+
+TEST_CASE("a bought call is exercised for you at expiry if it pays")
+{
+    Timeline t = flatWorld();
+    t.add(1, callOf(5));
+    REQUIRE(t.replay(1).portfolio.cash() == 100'000 - 5 * 252);
+
+    t.paint(11, 13'000, 11, 13'000);
+    const auto onExpiry = t.replay(11);
+    REQUIRE(onExpiry.options.size() == 1);       // still yours to use today
+    const auto after = t.replay(12);
+    REQUIRE(after.options.empty());
+    REQUIRE(after.settlements[0].amount == 15'000);
+    REQUIRE(after.portfolio.cash() == 100'000 - 1'260 + 15'000);
+    REQUIRE(after.portfolio.realized() == 15'000 - 1'260);
+}
+
+TEST_CASE("a worthless option just expires")
+{
+    Timeline t = flatWorld();
+    t.add(1, putOf(5));
+    const auto after = t.replay(12);
+    REQUIRE(after.settlements[0].amount == 0);
+    REQUIRE(after.portfolio.realized() == -1'260);
+}
+
+TEST_CASE("an option can be exercised early or sold back")
+{
+    Timeline t = flatWorld();
+    const int call = t.add(1, callOf(2));
+    const int put = t.add(1, putOf(2));
+    t.paint(5, 12'000, 5, 12'000);
+    t.add(5, Exercise{ call });
+    t.add(5, Exercise{ put });      // worth nothing at $120
+    t.add(5, CloseOption{ put });   // but can still be sold for a little
+
+    const auto replay = t.replay(5);
+    REQUIRE(replay.outcomes[2].amount == 4'000);
+    REQUIRE(replay.outcomes[3].refusal == Refusal::Worthless);
+    REQUIRE(replay.outcomes[4].applied);
+    REQUIRE(replay.options.empty());
+}
+
+TEST_CASE("writing an option earns the premium and owes the payout")
+{
+    Timeline t = flatWorld();
+    t.add(1, callOf(5, true));
+    REQUIRE(t.replay(1).portfolio.cash() == 101'260);
+
+    t.paint(11, 11'000, 11, 11'000);
+    const auto after = t.replay(12);
+    REQUIRE(after.settlements[0].amount == -5'000);
+    REQUIRE(after.portfolio.realized() == 1'260 - 5'000);
+}
+
+TEST_CASE("written options need margin and can be called")
+{
+    Timeline t = flatWorld();
+    t.add(1, callOf(21, true));
+    REQUIRE(t.replay(1).outcomes[0].refusal == Refusal::Margin);
+    t.add(2, callOf(10, true));
+
+    const auto open = t.replay(2);
+    const sim::MarginLines lines = t.marginLines(open, 2);
+    REQUIRE(lines.above > 10'000);
+    REQUIRE(lines.below == 0);      // a falling price only helps the writer of a call
+
+    t.paint(3, lines.above, 3, lines.above);
+    const auto after = t.replay(3);
+    REQUIRE(after.calls.size() == 1);
+    REQUIRE(after.calls[0].options == 10);
+    REQUIRE(after.options.empty());
+
+    t.paint(3, lines.above - 100, 3, lines.above - 100);
+    REQUIRE(t.replay(3).calls.empty());
+}
+
+TEST_CASE("a written put is called when the price falls")
+{
+    Timeline t = flatWorld();
+    t.add(1, putOf(20, true));
+    REQUIRE(t.marginLines(t.replay(1), 1).below > 0);
+    t.paint(2, 3'000, 2, 3'000);
+    REQUIRE(t.replay(2).calls.size() == 1);
+}
+
+TEST_CASE("options cannot run past the second to last day")
+{
+    Timeline t = flatWorld();
+    t.add(55, callOf(1));
+    t.add(58, callOf(1));
+    const auto replay = t.replay(58);
+    REQUIRE(replay.options[0].terms.expiry == Timeline::kMaxExpiry);
+    REQUIRE(replay.outcomes[1].refusal == Refusal::TooLate);
+}
+
+TEST_CASE("removing an option removes what was done with it")
+{
+    Timeline t = flatWorld();
+    const int call = t.add(1, callOf(1));
+    t.add(2, CloseOption{ call });
+    REQUIRE(t.remove(call));
+    REQUIRE(t.replay(59).outcomes.empty());
+}
+
+TEST_CASE("a restored world links options to their later actions")
+{
+    Timeline t = flatWorld();
+    const std::vector<Cents> prices(Timeline::kDays, 10'000);
+    REQUIRE(t.restore({}, prices, { { 1, sim::Buy{ 1 } }, { 1, callOf(2) }, { 3, CloseOption{ 1 } } }));
+    const auto replay = t.replay(3);
+    REQUIRE(replay.outcomes[2].applied);
+    REQUIRE(replay.options.empty());
+
+    REQUIRE_FALSE(t.restore({}, prices, { { 1, sim::Buy{ 1 } }, { 3, CloseOption{ 0 } } }));   // not an option
+    REQUIRE_FALSE(t.restore({}, prices, { { 3, CloseOption{ 0 } } }));
+}

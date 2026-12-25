@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 #include <variant>
 
 #include "raylib.h"
@@ -18,6 +19,56 @@ constexpr render::Viewpoint kViews[] = {
     { 2.36f, 0.64f, 20.0f, { 2.2f, 0.3f, -2.2f } },    // Sam
 };
 
+// The opening of the option a later event refers to, with its quantity.
+const sim::OpenOption* openingOf(const sim::Replay& replay, int id)
+{
+    for (const sim::Outcome& o : replay.outcomes)
+    {
+        if (o.event.id == id) return std::get_if<sim::OpenOption>(&o.event.action);
+    }
+    return nullptr;
+}
+
+std::vector<render::Ticket> ticketsOf(const std::vector<sim::OptionHolding>& options)
+{
+    std::vector<render::Ticket> result;
+    for (const sim::OptionHolding& o : options)
+    {
+        for (int i = 0; i < o.quantity; ++i) result.push_back({ o.terms.call, o.written });
+    }
+    return result;
+}
+
+std::string describe(int quantity, bool call, sim::Cents strike)
+{
+    return std::to_string(quantity) + " x " + sim::formatDollars(strike) + (call ? " call" : " put");
+}
+
+// Plays one of your option actions.
+void animateOption(Studio& s, const sim::Outcome& o)
+{
+    const sim::Replay now = s.timeline.replay(o.event.day);
+    const auto* open = std::get_if<sim::OpenOption>(&o.event.action);
+    const bool opening = open != nullptr;
+    std::string message;
+    if (opening)
+    {
+        message = (open->written ? "Sold " : "Bought ") + describe(open->quantity, open->call, open->strike);
+    }
+    else
+    {
+        const auto* close = std::get_if<sim::CloseOption>(&o.event.action);
+        open = openingOf(now, close ? close->option : std::get<sim::Exercise>(o.event.action).option);
+        if (!open) return;
+        message = close ? (open->written ? "Bought back " : "Sold back ") : "Exercised ";
+        message += describe(open->quantity, open->call, open->strike);
+    }
+    const std::vector<render::Ticket> moved(static_cast<std::size_t>(open->quantity),
+                                            { open->call, open->written });
+    s.scene.onOption({ moved, opening, o.amount, message,
+                       { o.cashAfter, o.sharesAfter, ticketsOf(now.options) } });
+}
+
 void animate(Studio& s, const sim::Outcome& o)
 {
     using Scene = render::ExchangeScene;
@@ -32,40 +83,64 @@ void animate(Studio& s, const sim::Outcome& o)
     {
         s.scene.onTrade({ Scene::kSam, o.price * sell->quantity, sell->quantity, o.gain, o.otherGain, sam, you });
     }
+    else if (const auto* deposit = std::get_if<sim::Deposit>(&o.event.action))
+    {
+        s.scene.onDeposit(deposit->toOther ? Scene::kSam : Scene::kYou, deposit->amount,
+                          deposit->toOther ? sam.cash : you.cash);
+    }
     else
     {
-        const auto& deposit = std::get<sim::Deposit>(o.event.action);
-        s.scene.onDeposit(deposit.toOther ? Scene::kSam : Scene::kYou, deposit.amount,
-                          deposit.toOther ? sam.cash : you.cash);
+        animateOption(s, o);
     }
 }
 
-bool calledToday(const Studio& s)
-{
-    for (const sim::MarginCall& call : s.timeline.replay(s.day).calls)
-    {
-        if (call.day == s.day) return true;
-    }
-    return false;
-}
-
-void animateCall(Studio& s)
+// True when something happens by itself today: options running out, or a margin call.
+bool newsToday(const Studio& s)
 {
     const sim::Replay replay = s.timeline.replay(s.day);
+    const auto today = [&](const auto& item) { return item.day == s.day; };
+    return std::ranges::any_of(replay.calls, today) || std::ranges::any_of(replay.settlements, today);
+}
+
+void animateNews(Studio& s)
+{
+    const sim::Replay replay = s.timeline.replay(s.day);
+    const std::vector<render::Ticket> held = ticketsOf(replay.options);
+    for (const sim::Settlement& end : replay.settlements)
+    {
+        if (end.day != s.day) continue;
+        const sim::OptionHolding& o = end.option;
+        std::string message = describe(o.quantity, o.terms.call, o.terms.strike);
+        message += end.amount == 0 ? " expired worthless" : o.written ? " was exercised" : " paid out";
+        const std::vector<render::Ticket> gone(static_cast<std::size_t>(o.quantity),
+                                               { o.terms.call, o.written });
+        s.scene.onOption({ gone, false, end.amount, message, { end.cashAfter, 0, held } });
+    }
     for (const sim::MarginCall& call : replay.calls)
     {
         if (call.day != s.day) continue;
+        // What the written options were, from the day before.
+        std::vector<render::Ticket> lost;
+        sim::Cents optionCost = call.cost - call.shares * call.price;
+        if (call.options > 0 && s.day > 0)
+        {
+            for (const sim::OptionHolding& o : s.timeline.replay(s.day - 1).options)
+            {
+                if (!o.written || o.terms.expiry < s.day) continue;
+                for (int i = 0; i < o.quantity; ++i) lost.push_back({ o.terms.call, true });
+            }
+        }
         s.scene.onForcedCover({ render::ExchangeScene::kYou, (int)call.shares, call.shares * call.price,
-                                call.gain, { call.cashAfter, 0 } });
+                                call.gain, { call.cashAfter, 0, held }, lost, optionCost });
     }
 }
 
-// After the price is edited: play the margin call the moment it starts to apply.
-void priceEdited(Studio& s, bool calledBefore)
+// After the price is edited: play the news the moment it starts to apply.
+void priceEdited(Studio& s, bool newsBefore)
 {
-    const bool calledNow = calledToday(s);
-    if (calledNow && !calledBefore) animateCall(s);
-    else if (!calledNow && calledBefore) s.scene.reset();
+    const bool newsNow = newsToday(s);
+    if (newsNow && !newsBefore) animateNews(s);
+    else if (!newsNow && newsBefore) s.scene.reset();
 }
 
 // Call after anything that changes what the world shows.
@@ -93,10 +168,10 @@ void goTo(Studio& s, int day, bool mayAnimate)
     if (!nextDay)
     {
         s.scene.reset();
-        animateCall(s);   // jumping straight to the day of a call still shows it
+        animateNews(s);   // jumping straight to such a day still shows it
         return;
     }
-    animateCall(s);       // happens before the day's trades
+    animateNews(s);       // happens before the day's trades
     for (const sim::Outcome& o : s.timeline.replay(day).outcomes)
     {
         if (o.event.day == day) animate(s, o);
@@ -219,18 +294,18 @@ void beginDrag(Studio& s)
 void dragPrice(Studio& s, int day, sim::Cents price, int radius)
 {
     if (!s.beforeDrag || day < 0 || day >= sim::Timeline::kDays) return;
-    const bool calledBefore = calledToday(s);
+    const bool newsBefore = newsToday(s);
     s.timeline = *s.beforeDrag;
     s.timeline.nudge(day, price - s.timeline.price(day), std::clamp(radius, 0, 40));
-    priceEdited(s, calledBefore);
+    priceEdited(s, newsBefore);
     changed(s);
 }
 
 void paint(Studio& s, int fromDay, sim::Cents fromPrice, int toDay, sim::Cents toPrice)
 {
-    const bool calledBefore = calledToday(s);
+    const bool newsBefore = newsToday(s);
     s.timeline.paint(fromDay, fromPrice, toDay, toPrice);
-    priceEdited(s, calledBefore);
+    priceEdited(s, newsBefore);
     changed(s);
 }
 
@@ -275,7 +350,7 @@ void drawWorld(Studio& s)
 {
     const sim::Replay replay = s.timeline.replay(s.day);
     const render::Holdings traders[2] = {
-        { replay.portfolio.cash(), replay.portfolio.shares() },
+        { replay.portfolio.cash(), replay.portfolio.shares(), ticketsOf(replay.options) },
         { replay.other.cash(), replay.other.shares() },
     };
     const sim::Cents price = s.timeline.price(s.day);

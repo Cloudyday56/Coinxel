@@ -39,8 +39,9 @@
       <button id="reset" class="plain">Reset</button>
       <button id="openWorld" class="teal" aria-expanded="false">World</button>
     </div>
+    <div class="row"><button id="openOptions" class="teal" aria-expanded="false">Options</button></div>
     <p id="why" class="why"></p>
-    <p class="legend">1 coin = $25 · 1 crate = 1 share<br>Red frame = a share you owe<br>Right-drag to orbit · wheel to zoom<br>1 / 2 / 3 to change view</p>
+    <p class="legend">1 coin = $25 · 1 crate = 1 share<br>Red frame = a share you owe · slip = option<br>Right-drag to orbit · wheel to zoom<br>1 / 2 / 3 to change view</p>
   </section>
 
   <section class="card" id="world" hidden>
@@ -52,12 +53,37 @@
     <label class="field">Your cash $ <input id="yourCash" type="number" min="0" max="10000000" step="100"></label>
     <label class="field">Sam's cash $ <input id="samCash" type="number" min="0" max="10000000" step="100"></label>
     <label class="field">Sam's shares <input id="samShares" type="number" min="0" max="200" step="1"></label>
+    <label class="field">Price jumpiness <input id="jumpiness" type="number" min="1" max="10" step="1"></label>
 
     <div class="row"><button id="share" class="deposit">Copy link to this world</button></div>
   </section>
 
+  <section class="card" id="options" hidden>
+    <div class="row choice">
+      <button id="isCall">Call</button>
+      <button id="isPut">Put</button>
+    </div>
+    <div class="row choice">
+      <button id="isBuy">Buy one</button>
+      <button id="isSell">Sell one</button>
+    </div>
+    <p id="optionMeaning" class="legend"></p>
+    <label class="field">Strike $ <span><button id="strikeNow" class="small tag">now</button>
+      <input id="strike" type="number" min="1" step="1"></span></label>
+    <label class="field">Expires in
+      <select id="days"><option value="5">5 days</option><option value="10" selected>10 days</option><option value="20">20 days</option></select></label>
+    <label class="field">How many <input id="optionCount" type="number" min="1" max="99" value="1"></label>
+    <p id="optionQuote" class="legend"></p>
+    <div class="row"><button id="optionGo" class="deposit">Buy 1 call</button></div>
+    <p id="optionWhy" class="why"></p>
+  </section>
+
   <aside id="side">
     <section class="card" id="account"></section>
+    <section class="card" id="holdings" hidden>
+      <h2>Your options</h2>
+      <ul id="holdingList"></ul>
+    </section>
     <section class="card" id="trades" hidden>
       <h2>Trades</h2>
       <ul id="tradeList"></ul>

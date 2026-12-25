@@ -76,3 +76,45 @@ If the keys do nothing, click the 3D world first (the Shares box swallows them).
 | 2 | In Sam view, look at "Sam buys" | Grey: you have no shares, and Sam cannot borrow them for you |
 | 3 | **Dark**, then reload the page | Dark is remembered |
 | 4 | World → **Copy link**, **Reset**, paste the link in the address bar | The same trades and prices come back |
+
+## Options: how they work here
+
+- One option covers 1 share. A **call** pays you when the price is above its strike, a **put** when below.
+- The premium depends on today's price, the strike, the days left and the price jumpiness. It never looks ahead.
+- **Exercise** any day up to expiry, or **Sell** it back. If you leave a profitable one, it pays out by itself the day after.
+- **Sell one** writes an option: you get the premium and owe the payout. It needs margin, like a short.
+
+In these suites, change the price only **5 or more days** after you bought, so the drag does not also move day 1.
+
+## 9. Buying a call
+
+| # | Do | Expect |
+|---|----|--------|
+| 1 | Fresh start. **Options**, How many 5 | "Premium $2.52 each · you pay $12.60 · expires Jan 18" |
+| 2 | **Buy 5 calls** | Cash $987.40, five green slips by the desk, "5 × $100 call" under Your options |
+| 3 | Close the panel. **→** 5 times, **↑** 15 times | Price $130, **Exercise $150.00** lights up |
+| 4 | Press it | Coins fly to you. Cash $1,137.40, realized +$137.40 |
+
+## 10. Expiry
+
+| # | Do | Expect |
+|---|----|--------|
+| 1 | Fresh start. **Options**: buy 5 calls, then **Put** and buy 5 puts | Cash $974.80 |
+| 2 | Close the panel. **→** 10 times, **↑** 15 times | "last day today": the call is worth $150, the put $0 |
+| 3 | **Day ›** | The call pays out $150 by itself, the put expires worthless. Cash $1,124.80 |
+
+## 11. Selling options
+
+| # | Do | Expect |
+|---|----|--------|
+| 1 | Fresh start. **Options**: **Call**, **Sell one**, How many 21 | Grey: "Not enough cash behind you to sell that many" |
+| 2 | How many 10, **Sell 10 calls** | Cash $1,025.20, framed slips, margin call at $155.79 |
+| 3 | **Draw** a day before Jan 18 to well above the dashed line, then **Play** | Margin call: the options are bought back at a loss |
+
+## 12. What changes the premium
+
+| # | Do | Expect |
+|---|----|--------|
+| 1 | Fresh start. **Options** | $2.52 for a 10-day call at $100 |
+| 2 | Expires in 20 days | $3.57: more time costs more |
+| 3 | Back to 10 days. **World**: price jumpiness 4, then **Options** | $5.04: a jumpier share costs more |

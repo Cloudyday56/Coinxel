@@ -101,16 +101,16 @@ def island():
     m.export("island")
 
 
-def market(crates=None, name="market"):
+def market(crates=None, name="market", wood=("B9774A", "AD6C41", "C48254"),
+           counter_top="F2D9A6", stripes=("F0636E", "FFF4E0")):
     """A market stall. Its front faces -Y and it stands on height 0."""
     random.seed(4)
     m = Model()
-    wood = ("B9774A", "AD6C41", "C48254")
     for i in range(9):                       # counter
         x = (i - 4) * 0.4
         for level in range(2):
             m.box((x, -0.6, 0.2 + level * 0.4), (0.4, 0.4, 0.4), random.choice(wood), bevel=0.035)
-        m.box((x, -0.62, 0.88), (0.4, 0.6, 0.16), "F2D9A6", bevel=0.03)
+        m.box((x, -0.62, 0.88), (0.4, 0.6, 0.16), counter_top, bevel=0.03)
     for x in (-1.75, 1.75):                  # posts
         for y in (-0.8, 0.75):
             for level in range(8):
@@ -124,7 +124,7 @@ def market(crates=None, name="market"):
                     m.box((x, y, z + height / 2), (0.24, 0.24, height), random.choice(wood), bevel=0.015)
                     z += height
     for column in range(10):                 # striped awning, higher at the back
-        color = "F0636E" if column % 2 == 0 else "FFF4E0"
+        color = stripes[column % 2]
         x = (column - 4.5) * 0.4
         for row in range(6):
             m.box((x, -1.1 + row * 0.4, 2.45 + row * 0.1), (0.4, 0.4, 0.2), color, bevel=0.03)
@@ -246,6 +246,65 @@ def vault():
     m.export("vault")
 
 
+def ticket(name, color, up, sold):
+    """An option: a slip with an arrow. A call points up, a put down. One you have
+    sold is only a frame, like the other things you owe."""
+    m = Model()
+    size = 0.1
+    for i in range(6):
+        for k in range(8):
+            border = i in (0, 5) or k in (0, 7)
+            if (i in (0, 5) and k in (0, 7)) or (sold and not border):
+                continue
+            m.box(((i - 2.5) * size, 0, (k - 3.5) * size), (size, 0.1, size), color, bevel=0.012)
+    head = ((0, 1), (1, 0), (2, -1)) if up else ((0, -1), (1, 0), (2, 1))
+    for spread, height in head[:2]:
+        for side in (-1, 1):
+            m.box((side * (spread + 0.5) * size, 0, height * size), (size, 0.16, size), "FFF8E8", bevel=0.012)
+    for height in (-2, -1, 0) if up else (0, 1, 2):
+        for side in (-1, 1):
+            m.box((side * 0.5 * size, 0, height * size), (size, 0.155, size), "FFF8E8", bevel=0.012)
+    m.export(name)
+
+
+def ticket_call():
+    ticket("ticket_call", "2F9E62", True, False)
+
+
+def ticket_put():
+    ticket("ticket_put", "D9555C", False, False)
+
+
+def ticket_sold_call():
+    ticket("ticket_sold_call", "2F9E62", True, True)
+
+
+def ticket_sold_put():
+    ticket("ticket_sold_put", "D9555C", False, True)
+
+
+def option_desk():
+    """Where options are bought and sold. Front faces -Y."""
+    random.seed(13)
+    m = Model()
+    for i in range(6):                                       # counter
+        x = (i - 2.5) * 0.4
+        for level in range(2):
+            m.box((x, 0, 0.2 + level * 0.4), (0.4, 0.8, 0.4), random.choice(("3F7F93", "468CA0")), bevel=0.035)
+        m.box((x, -0.03, 0.88), (0.4, 0.94, 0.16), "F2D9A6", bevel=0.03)
+    for x in (-1.0, 1.0):                                    # sign posts
+        for level in range(3):
+            m.box((x, 0.3, 1.11 + level * 0.3), (0.16, 0.16, 0.3), "E8B84A", bevel=0.02)
+    for i in range(11):                                      # the sign
+        for k in range(3):
+            m.box(((i - 5) * 0.22, 0.3, 1.9 + k * 0.22), (0.22, 0.12, 0.22), "2E2A4A", bevel=0.015)
+    for x, color, up in ((-0.55, "57E08A", True), (0.55, "FF6B7D", False)):   # up and down arrows
+        for dx, dz in ((0, 1), (-1, 0), (1, 0), (0, 0), (0, -1)):
+            height = dz if up else -dz
+            m.box((x + dx * 0.13, 0.22, 2.12 + height * 0.13), (0.13, 0.08, 0.13), color, bevel=0.01)
+    m.export("option_desk")
+
+
 def voxel_market():
     market(crates=wooden_crate, name="market_voxel")
 
@@ -298,56 +357,10 @@ def bollard(m, x, y, glow):
     m.box((x, y, 1.02), (0.44, 0.44, 0.08), "D8DEE9", bevel=0.02)
 
 
-def candles(m, face, mirror):
-    """A candlestick chart of little boxes on one face of the screen."""
-    closes = (3, 4, 3, 5, 6, 5, 4, 6, 7, 6, 8, 9, 8, 10)
-    step, unit = 0.3, 0.14
-    before = 2
-    for i, close in enumerate(closes):
-        x = (i - (len(closes) - 1) / 2) * step * mirror
-        color = "3DDC84" if close >= before else "FF5C74"
-        low, high = sorted((before, close))
-        m.box((x, face, 1.42 + (low + high) / 2 * unit), (0.17, 0.06, max(high - low, 1) * unit),
-              color, bevel=0.01)
-        m.box((x, face, 1.42 + (low + high) / 2 * unit), (0.045, 0.04, (high - low + 1.4) * unit),
-              color, bevel=0.0)
-        before = close
-
-
 def market_night():
-    """A modern exchange desk under a big double-sided screen. Front faces -Y."""
-    random.seed(11)
-    m = Model()
-    for i in range(12):                                  # low platform
-        for j in range(7):
-            x, y = (i - 5.5) * 0.4, (j - 3) * 0.4
-            rim = i in (0, 11) or j in (0, 6)
-            m.box((x, y, 0.06), (0.4, 0.4, 0.12), "3A4154" if rim else random.choice(("252B3D", "2A3145")),
-                  bevel=0.02)
-    for i in range(10):                                  # counter
-        x = (i - 4.5) * 0.4
-        m.box((x, -0.6, 0.32), (0.4, 0.4, 0.4), "2B3040", bevel=0.03)
-        m.box((x, -0.6, 0.6), (0.4, 0.4, 0.16), "D9AE55", bevel=0.02)          # brass strip
-        m.box((x, -0.62, 0.8), (0.4, 0.6, 0.24), "D8DEE9", bevel=0.03)
-    for x in (-2.3, 2.3):                                # screen supports
-        for level in range(9):
-            m.box((x, 0.55, 0.28 + level * 0.32), (0.3, 0.34, 0.32), "3A4154", bevel=0.03)
-        m.box((x, 0.55, 3.22), (0.36, 0.4, 0.24), "D9AE55", bevel=0.03)
-    for i in range(14):                                  # screen and its frame
-        for k in range(7):
-            x, z = (i - 6.5) * 0.31, 1.3 + k * 0.31
-            frame = i in (0, 13) or k in (0, 6)
-            m.box((x, 0.55, z), (0.31, 0.24 if frame else 0.16, 0.31), "5A637A" if frame else "0E121C",
-                  bevel=0.015)
-    candles(m, 0.44, 1)
-    candles(m, 0.66, -1)                                 # reads left to right from behind too
-    for side in (-1, 1):                                 # server stacks with blinking lights
-        for level in range(3):
-            z = 0.32 + level * 0.4
-            m.box((side * 1.85, 0.05, z), (0.55, 0.55, 0.38), "333A4E", bevel=0.03)
-            for n, light in enumerate(random.sample(("3DDC84", "FFC857", "4FE3FF", "FF5C74"), 3)):
-                m.box((side * 1.85 + (n - 1) * 0.14, -0.23, z), (0.08, 0.04, 0.08), light, bevel=0.0)
-    m.export("market_night")
+    """The same stall after dark: dusky timber and a violet and lavender awning."""
+    market(crates=wooden_crate, name="market_night", wood=("5A4A78", "524370", "635284"),
+           counter_top="CFC6E8", stripes=("7E57C2", "E4DBF7"))
 
 
 def floor_night():
@@ -373,7 +386,9 @@ def floor_night():
 builders = {"island": island, "market": market, "coin": coin, "crate": crate,
             "coin_voxel": voxel_coin, "crate_voxel": voxel_crate, "market_voxel": voxel_market, "market_night": market_night,
             "floor_board": floor_board, "floor_night": floor_night,
-            "crate_owed": crate_owed, "vault": vault}
+            "crate_owed": crate_owed, "vault": vault, "option_desk": option_desk,
+            "ticket_call": ticket_call, "ticket_put": ticket_put,
+            "ticket_sold_call": ticket_sold_call, "ticket_sold_put": ticket_sold_put}
 wanted = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else list(builders)
 for name in wanted:
     builders[name]()

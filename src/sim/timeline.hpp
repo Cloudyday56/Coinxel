@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "money.hpp"
+#include "options.hpp"
 #include "portfolio.hpp"
 
 namespace sim {
@@ -14,7 +15,20 @@ namespace sim {
 struct Buy { int quantity = 1; };
 struct Sell { int quantity = 1; };
 struct Deposit { Cents amount; bool toOther = false; };
-using Action = std::variant<Buy, Sell, Deposit>;
+// Options are only yours to trade; the other side is an "option desk".
+// Buying one costs the premium. Writing (selling) one earns it, and you owe the payout.
+struct OpenOption
+{
+    bool call;
+    bool written;
+    Cents strike;
+    int days;           // from the day it is opened to expiry
+    int quantity = 1;
+};
+struct CloseOption { int option; };   // sell it back, or buy back one you wrote
+struct Exercise { int option; };      // use one you bought, for its payout in cash
+// 'option' is the id of the OpenOption event.
+using Action = std::variant<Buy, Sell, Deposit, OpenOption, CloseOption, Exercise>;
 
 struct Event
 {
@@ -24,7 +38,7 @@ struct Event
 };
 
 // Why a trade could not happen.
-enum class Refusal { None, BuyerCash, SellerShares, Margin };
+enum class Refusal { None, BuyerCash, SellerShares, Margin, TooLate, NotHeld, Worthless };
 
 // What happened to one event when it was replayed.
 struct Outcome
@@ -39,9 +53,32 @@ struct Outcome
     std::int64_t sharesAfter;
     Cents otherCashAfter;
     std::int64_t otherSharesAfter;
+    Cents amount;               // what an option action paid you (negative: you paid)
 };
 
-// The lender buying back every share you owe, because the price rose too far.
+// An option that is still open.
+struct OptionHolding
+{
+    int id;
+    OptionTerms terms;
+    bool written;
+    int quantity;
+    int opened;        // the day
+    Cents paid;        // premium for all of them: paid, or received if written
+};
+
+// An option reaching the end of its life. A profitable one is exercised for you.
+struct Settlement
+{
+    int day;           // the first day it is gone: the one after expiry
+    OptionHolding option;
+    Cents price;       // the share price at expiry
+    Cents amount;      // cash to you (negative when you wrote it); 0 if it expired worthless
+    Cents gain;
+    Cents cashAfter;
+};
+
+// Closing everything you owe by force: borrowed shares and written options.
 struct MarginCall
 {
     int day;
@@ -49,6 +86,15 @@ struct MarginCall
     Cents price;
     Cents gain;            // your realized gain, normally a loss
     Cents cashAfter;       // can be negative: a debt
+    int options;           // written options bought back
+    Cents cost;            // paid for the shares and the options together
+};
+
+// Prices at which a margin call would happen with today's holdings; 0 if none.
+struct MarginLines
+{
+    Cents above = 0;
+    Cents below = 0;
 };
 
 // The lowest price at which a short position is closed by force, or 0 when not short.
@@ -60,6 +106,8 @@ struct Replay
     Portfolio other;       // the trader you deal with
     std::vector<Outcome> outcomes;
     std::vector<MarginCall> calls;
+    std::vector<OptionHolding> options;       // still open after the last day replayed
+    std::vector<Settlement> settlements;
 };
 
 // The starting position of both traders.
@@ -71,6 +119,9 @@ struct Settings
     Cents yourCash = 100'000;
     Cents otherCash = 300'000;
     std::int64_t otherShares = 20;   // bought earlier, at the starting price
+    int jumpiness = 2;               // percent a day; makes options dearer
+
+    static constexpr int kMaxJumpiness = 10;
 };
 
 // The overall path a new curve follows. All of them start at $100.
@@ -111,6 +162,9 @@ public:
     // Short selling. "Equity" is your cash minus the cost of buying back what you owe.
     static constexpr int kOpenMarginPercent = 50;      // of the value owed, to sell short
     static constexpr int kKeepMarginPercent = 30;      // below this, the lender steps in
+    // Options. They must expire by the second to last day, so the result can be seen.
+    static constexpr int kMaxExpiry = kDays - 2;
+    static constexpr int kMaxOptionDays = 20;
     bool restore(Settings settings, const std::vector<Cents>& prices, const std::vector<Placed>& events);
 
     // Moves one day's price by 'delta'. Days within 'radius' follow partway.
@@ -120,7 +174,7 @@ public:
     void paint(int fromDay, Cents fromPrice, int toDay, Cents toPrice);
 
     int add(int day, Action action);   // returns the new event's id
-    bool remove(int id);
+    bool remove(int id);                // also removes later actions on that option
     bool undo();                       // removes the most recently added event
 
     // Applies every event up to and including 'day', in date order.
@@ -128,7 +182,14 @@ public:
     // trader) may sell shares you do not have: see the margin rules below.
     Replay replay(int day) const;
 
+    // What one option is worth on a day.
+    Cents optionValue(const OptionTerms& terms, int day) const;
+    MarginLines marginLines(const Replay& replay, int day) const;
+
 private:
+    Refusal openOption(Portfolio& you, std::vector<OptionHolding>& options, int id,
+                       const OpenOption& open, int today) const;
+
     std::vector<Cents> prices_;
     std::vector<Event> events_;   // in the order they were added, which makes undo easy
     int nextId_ = 1;

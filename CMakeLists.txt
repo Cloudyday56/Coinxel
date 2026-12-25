@@ -39,7 +39,7 @@ FetchContent_MakeAvailable(raylib raygui)
 add_library(sim STATIC
     src/sim/portfolio.cpp
     src/sim/price_model.cpp
-    src/sim/timeline.cpp)
+    src/sim/timeline.cpp src/sim/options.cpp)
 target_include_directories(sim PUBLIC src/sim)
 target_compile_options(sim PRIVATE ${WARNINGS})
 

@@ -9,18 +9,52 @@ namespace sim {
 
 namespace {
 
+// What the written options cost to buy back at this price, and how many there are.
+struct Written
+{
+    Cents value = 0;
+    std::int64_t count = 0;
+};
+
+Written writtenAt(const std::vector<OptionHolding>& options, Cents price, int day, int jumpiness)
+{
+    Written result;
+    for (const OptionHolding& o : options)
+    {
+        if (!o.written) continue;
+        result.value += o.quantity * premium(o.terms.call, price, o.terms.strike,
+                                             o.terms.expiry - day, jumpiness);
+        result.count += o.quantity;
+    }
+    return result;
+}
+
+// The margin rule, for borrowed shares and written options alike: your equity
+// (cash plus shares, minus what buying the options back costs) must be at least
+// 'percent' of the share value you are exposed to.
+bool covered(Cents cash, std::int64_t shares, const Written& written, Cents price, int percent)
+{
+    const std::int64_t exposed = std::max<std::int64_t>(0, -shares) + written.count;
+    if (exposed == 0) return true;
+    const Cents equity = cash + shares * price - written.value;
+    return equity * 100 >= exposed * price * percent;
+}
+
 // Shares go from seller to buyer and money the other way, all or nothing.
 // A seller who may go short can sell more than they own.
-Refusal trade(Portfolio& buyer, Portfolio& seller, Cents price, int quantity, bool sellerMayShort)
+Refusal trade(Portfolio& buyer, Portfolio& seller, Cents price, int quantity, bool sellerMayShort,
+              const Written& sellerWritten)
 {
     if (buyer.cash() < price * quantity) return Refusal::BuyerCash;
     if (seller.shares() < quantity)
     {
         if (!sellerMayShort) return Refusal::SellerShares;
         // Would the lender accept the position this sale leaves behind?
-        const Cents owed = (quantity - seller.shares()) * price;
-        const Cents equity = seller.cash() + price * quantity - owed;
-        if (equity * 100 < owed * Timeline::kOpenMarginPercent) return Refusal::Margin;
+        if (!covered(seller.cash() + price * quantity, seller.shares() - quantity, sellerWritten, price,
+                     Timeline::kOpenMarginPercent))
+        {
+            return Refusal::Margin;
+        }
     }
     for (int i = 0; i < quantity; ++i)
     {
@@ -106,6 +140,7 @@ void Timeline::setSettings(Settings settings)
     settings_.yourCash = std::clamp<Cents>(settings.yourCash, 0, Settings::kMaxCash);
     settings_.otherCash = std::clamp<Cents>(settings.otherCash, 0, Settings::kMaxCash);
     settings_.otherShares = std::clamp<std::int64_t>(settings.otherShares, 0, Settings::kMaxShares);
+    settings_.jumpiness = std::clamp(settings.jumpiness, 1, Settings::kMaxJumpiness);
 }
 
 bool Timeline::restore(Settings settings, const std::vector<Cents>& prices,
@@ -115,6 +150,7 @@ bool Timeline::restore(Settings settings, const std::vector<Cents>& prices,
     if (!within(settings.yourCash, Cents{ 0 }, Settings::kMaxCash)) return false;
     if (!within(settings.otherCash, Cents{ 0 }, Settings::kMaxCash)) return false;
     if (!within(settings.otherShares, std::int64_t{ 0 }, Settings::kMaxShares)) return false;
+    if (!within(settings.jumpiness, 1, Settings::kMaxJumpiness)) return false;
     if (prices.size() != static_cast<std::size_t>(kDays) || events.size() > kMaxEvents) return false;
     for (Cents value : prices)
     {
@@ -131,17 +167,47 @@ bool Timeline::restore(Settings settings, const std::vector<Cents>& prices,
         {
             if (!within(sell->quantity, 1, kMaxQuantity)) return false;
         }
-        else if (const Cents amount = std::get<Deposit>(placed.action).amount;
-                 !within(amount, kDepositAmount, Settings::kMaxCash) || amount % kDepositAmount != 0)
+        else if (const Deposit* deposit = std::get_if<Deposit>(&placed.action))
         {
-            return false;
+            if (!within(deposit->amount, kDepositAmount, Settings::kMaxCash)
+                || deposit->amount % kDepositAmount != 0)
+            {
+                return false;
+            }
+        }
+        else if (const OpenOption* open = std::get_if<OpenOption>(&placed.action))
+        {
+            if (!within(open->strike, kMinPrice, kMaxPrice) || !within(open->days, 1, kMaxOptionDays)
+                || !within(open->quantity, 1, kMaxQuantity))
+            {
+                return false;
+            }
+        }
+        else
+        {
+            // Here 'option' is a position in this list, and must point back to an opening.
+            const CloseOption* close = std::get_if<CloseOption>(&placed.action);
+            const int at = close ? close->option : std::get<Exercise>(placed.action).option;
+            const int here = static_cast<int>(&placed - events.data());
+            if (!within(at, 0, here - 1)
+                || !std::holds_alternative<OpenOption>(events[static_cast<std::size_t>(at)].action))
+            {
+                return false;
+            }
         }
     }
 
     settings_ = settings;
     prices_ = prices;
     events_.clear();
-    for (const Placed& placed : events) add(placed.day, placed.action);
+    std::vector<int> ids;   // the id each list position was given
+    for (const Placed& placed : events)
+    {
+        Action action = placed.action;
+        if (auto* close = std::get_if<CloseOption>(&action)) close->option = ids[close->option];
+        if (auto* use = std::get_if<Exercise>(&action)) use->option = ids[use->option];
+        ids.push_back(add(placed.day, action));
+    }
     return true;
 }
 
@@ -192,7 +258,14 @@ int Timeline::add(int day, Action action)
 
 bool Timeline::remove(int id)
 {
-    return std::erase_if(events_, [id](const Event& e) { return e.id == id; }) > 0;
+    const auto refersTo = [id](const Event& e) {
+        if (const auto* close = std::get_if<CloseOption>(&e.action)) return close->option == id;
+        if (const auto* use = std::get_if<Exercise>(&e.action)) return use->option == id;
+        return false;
+    };
+    if (std::erase_if(events_, [id](const Event& e) { return e.id == id; }) == 0) return false;
+    std::erase_if(events_, refersTo);
+    return true;
 }
 
 bool Timeline::undo()
@@ -214,47 +287,167 @@ Replay Timeline::replay(int day) const
     Portfolio& you = result.portfolio;
     Portfolio& other = result.other;
     // Every day is visited, not only those with events: a price change alone can
-    // force a short position to close.
+    // force a position to close, and options run out on their own.
     std::size_t next = 0;
+    std::vector<OptionHolding>& options = result.options;
     for (int today = 0; today <= std::min(day, kDays - 1); ++today)
     {
         const Cents current = price(today);
+        const int jumpiness = settings_.jumpiness;
 
-        // Checked before the day's trades, so they act on what is left afterwards.
-        if (you.shares() < 0 && current >= marginCallPrice(you))
+        // 1. Options whose last day was yesterday. A profitable one is used for you.
+        std::erase_if(options, [&](const OptionHolding& o) {
+            if (o.terms.expiry >= today) return false;
+            const Cents last = price(o.terms.expiry);
+            const Cents payout = o.quantity * intrinsicValue(o.terms.call, o.terms.strike, last);
+            const Cents amount = o.written ? -payout : payout;
+            const Cents gain = o.written ? o.paid - payout : payout - o.paid;
+            you.settle(amount, gain);
+            result.settlements.push_back({ today, o, last, amount, gain, you.cash() });
+            return true;
+        });
+
+        // 2. The margin check, before the day's trades so they act on what is left.
+        const Written written = writtenAt(options, current, today, jumpiness);
+        if (!covered(you.cash(), you.shares(), written, current, kKeepMarginPercent))
         {
-            const std::int64_t owed = -you.shares();
+            const std::int64_t owed = std::max<std::int64_t>(0, -you.shares());
             const Cents realizedBefore = you.realized();
+            const Cents cashBefore = you.cash();
             while (you.shares() < 0) you.forceCover(current);
-            result.calls.push_back({ today, owed, current, you.realized() - realizedBefore, you.cash() });
+            std::erase_if(options, [&](const OptionHolding& o) {
+                if (!o.written) return false;
+                const Cents cost = o.quantity * premium(o.terms.call, current, o.terms.strike,
+                                                        o.terms.expiry - today, jumpiness);
+                you.settle(-cost, o.paid - cost);
+                return true;
+            });
+            result.calls.push_back({ today, owed, current, you.realized() - realizedBefore, you.cash(),
+                                     static_cast<int>(written.count), cashBefore - you.cash() });
         }
 
+        // 3. What you did that day.
         for (; next < ordered.size() && ordered[next].day == today; ++next)
         {
             const Event& event = ordered[next];
             const Cents realizedBefore = you.realized();
             const Cents otherBefore = other.realized();
+            const Cents cashBefore = you.cash();
             Refusal refusal = Refusal::None;
             if (const Buy* buy = std::get_if<Buy>(&event.action))
             {
-                refusal = trade(you, other, current, buy->quantity, false);
+                refusal = trade(you, other, current, buy->quantity, false, {});
             }
             else if (const Sell* sell = std::get_if<Sell>(&event.action))
             {
-                refusal = trade(other, you, current, sell->quantity, true);
+                refusal = trade(other, you, current, sell->quantity, true,
+                                writtenAt(options, current, today, jumpiness));
+            }
+            else if (const Deposit* deposit = std::get_if<Deposit>(&event.action))
+            {
+                (deposit->toOther ? other : you).deposit(deposit->amount);
+            }
+            else if (const OpenOption* open = std::get_if<OpenOption>(&event.action))
+            {
+                refusal = openOption(you, options, event.id, *open, today);
             }
             else
             {
-                const Deposit& deposit = std::get<Deposit>(event.action);
-                (deposit.toOther ? other : you).deposit(deposit.amount);
+                const CloseOption* close = std::get_if<CloseOption>(&event.action);
+                const int id = close ? close->option : std::get<Exercise>(event.action).option;
+                const auto held = std::ranges::find(options, id, &OptionHolding::id);
+                if (held == options.end() || (!close && held->written))
+                {
+                    refusal = Refusal::NotHeld;
+                }
+                else
+                {
+                    const Cents each = close
+                        ? optionValue(held->terms, today)
+                        : intrinsicValue(held->terms.call, held->terms.strike, current);
+                    const Cents money = held->quantity * each;
+                    if (!close && money == 0) refusal = Refusal::Worthless;
+                    else if (held->written && you.cash() < money) refusal = Refusal::BuyerCash;
+                    else
+                    {
+                        you.settle(held->written ? -money : money,
+                                   held->written ? held->paid - money : money - held->paid);
+                        options.erase(held);
+                    }
+                }
             }
+            const bool stock = std::holds_alternative<Buy>(event.action)
+                || std::holds_alternative<Sell>(event.action)
+                || std::holds_alternative<Deposit>(event.action);
             result.outcomes.push_back({ event, refusal == Refusal::None, refusal, current,
                                         you.realized() - realizedBefore,
                                         other.realized() - otherBefore,
-                                        you.cash(), you.shares(), other.cash(), other.shares() });
+                                        you.cash(), you.shares(), other.cash(), other.shares(),
+                                        stock ? 0 : you.cash() - cashBefore });
         }
     }
     return result;
+}
+
+Refusal Timeline::openOption(Portfolio& you, std::vector<OptionHolding>& options, int id,
+                             const OpenOption& open, int today) const
+{
+    const int expiry = std::min(today + open.days, kMaxExpiry);
+    if (expiry <= today) return Refusal::TooLate;
+
+    const OptionHolding holding{ id, { open.call, open.strike, expiry }, open.written, open.quantity, today,
+                                 open.quantity * premium(open.call, price(today), open.strike,
+                                                         expiry - today, settings_.jumpiness) };
+    Written written = writtenAt(options, price(today), today, settings_.jumpiness);
+    Cents cash = you.cash();
+    if (open.written)
+    {
+        cash += holding.paid;
+        written.value += holding.paid;
+        written.count += holding.quantity;
+    }
+    else
+    {
+        if (cash < holding.paid) return Refusal::BuyerCash;
+        cash -= holding.paid;
+    }
+    // Neither may leave what you owe under-backed.
+    if (!covered(cash, you.shares(), written, price(today), kOpenMarginPercent)) return Refusal::Margin;
+
+    you.settle(cash - you.cash(), 0);
+    options.push_back(holding);
+    return Refusal::None;
+}
+
+Cents Timeline::optionValue(const OptionTerms& terms, int day) const
+{
+    return premium(terms.call, price(day), terms.strike, terms.expiry - day, settings_.jumpiness);
+}
+
+MarginLines Timeline::marginLines(const Replay& replay, int day) const
+{
+    const Portfolio& you = replay.portfolio;
+    const auto safe = [&](Cents at) {
+        return covered(you.cash(), you.shares(), writtenAt(replay.options, at, day, settings_.jumpiness),
+                       at, kKeepMarginPercent);
+    };
+    MarginLines lines;
+    const Cents now = price(day);
+    if (!safe(now)) return lines;
+
+    // Halve the gap between a safe price and an unsafe one until they are neighbours.
+    const auto search = [&](Cents good, Cents bad) -> Cents {
+        if (safe(bad)) return 0;
+        while (std::abs(bad - good) > 1)
+        {
+            const Cents middle = good + (bad - good) / 2;
+            (safe(middle) ? good : bad) = middle;
+        }
+        return bad;
+    };
+    lines.above = search(now, kMaxPrice);
+    lines.below = search(now, kMinPrice);
+    return lines;
 }
 
 }  // namespace sim

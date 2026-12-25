@@ -152,3 +152,17 @@ body.dark {
   --edge: #56508a;
   --field: #2b2850;
 }
+
+/* Options. */
+#side { max-height: calc(100vh - var(--dock) - 36px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
+#tradeList li.ahead { opacity: 0.6; }
+#side > * { flex-shrink: 0; }
+#options { position: fixed; top: 84px; left: 316px; width: 270px; max-height: calc(100vh - var(--dock) - 112px); overflow-y: auto; z-index: 2; }
+#options .row:first-child { margin-top: 0; }
+.choice button[aria-pressed='true'] { --fill: #6e82c8; }
+.field button.tag { flex: none; padding: 3px 8px; font-size: 13px; margin-right: 6px; }
+.field select { border: 2px solid var(--edge); background: var(--field); border-radius: 10px; padding: 4px 6px; color: var(--ink); font: inherit; }
+#holdingList { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+#holdingList li { padding: 4px 0 8px; }
+#holdingList .row { margin-top: 4px; }
+#holdingList button { padding: 4px 6px; font-size: 13px; }

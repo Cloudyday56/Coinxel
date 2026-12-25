@@ -2,6 +2,7 @@ import './style.css';
 import { Chart } from './chart';
 import { loadEngine, type Account, type MarginCall, type State, type TradeEvent } from './engine';
 import { dollars, signed } from './format';
+import { optionName, optionsUi } from './options';
 import { openLink, shareLink } from './share';
 
 const $ = <T extends HTMLElement = HTMLButtonElement>(id: string) => document.getElementById(id) as T;
@@ -64,6 +65,7 @@ async function start() {
     if (grip.hasPointerCapture(e.pointerId)) setDock(window.innerHeight - 14 - e.clientY);
   };
   let state: State = engine.state();
+  const renderOptions = optionsUi(engine, dates);
   // 0 overview, 1 you, 2 Sam. In Sam's view the buttons act as Sam.
   let view = 0;
   const asSam = () => view === 2;
@@ -77,14 +79,12 @@ async function start() {
     const them = state.traders[asSam() ? 0 : 1];
     const sam = asSam();
     // Only you can go short, and only by your own choice: in Sam's view the
-    // buttons never borrow shares on your behalf.
+    // buttons never borrow shares on your behalf. C++ applies the rules.
     const covering = !sam && me.shares < 0;
     const shorting = !sam && me.shares <= 0;
     const borrowed = sam ? 0 : n - Math.max(0, me.shares);
-    // The same rule as the C++: equity of at least half of what you would owe.
-    const equity = me.cash + me.shares * state.price;
-    const backed = !sam && (borrowed <= 0 || 2 * equity >= (n - me.shares) * state.price);
-    const canSell = sam ? me.shares >= n : backed;
+    const buyRefusal = sam ? '' : engine.checkTrade(false, n);
+    const sellRefusal = sam ? '' : engine.checkTrade(true, n);
 
     const small = (text: string) => `<small>${text}</small>`;
     const amount = `${n} · ${dollars(total)}`;
@@ -92,25 +92,35 @@ async function start() {
       : `${sam ? 'Sam buys' : 'Buy'} ${n}${small(dollars(total))}`;
     $('sell').innerHTML = shorting ? `Sell short${small(amount)}`
       : `${sam ? 'Sam sells' : 'Sell'} ${n}${small(borrowed > 0 ? `${borrowed} borrowed` : dollars(total))}`;
-    $('buy').disabled = me.cash < total || them.shares < n;
-    $('sell').disabled = !canSell || them.cash < total;
+    $('buy').disabled = sam ? me.cash < total || them.shares < n : buyRefusal !== '';
+    $('sell').disabled = sam ? me.shares < n || them.cash < total : sellRefusal !== '';
 
-    $('deposit').textContent = asSam() ? 'Sam +$1,000' : 'Add $1,000';
-    $('depositBig').textContent = asSam() ? 'Sam +$10,000' : 'Add $10,000';
     // Say why a button is off, and announce a margin call on the day it happens.
     const why: string[] = [];
     const call = state.calls.find((c) => c.day === state.day);
-    if (call) why.push(`Margin call! ${call.shares} bought back at ${dollars(call.price)}`);
-    if (me.cash >= total && them.shares < n) {
-      why.push(sam ? (them.shares > 0 ? `You only have ${them.shares} to sell` : 'You have none to sell')
-        : `Sam only has ${them.shares} to sell`);
+    if (call) why.push(`Margin call! ${calledText(call)}`);
+    if (sam) {
+      if (me.cash >= total && them.shares < n) {
+        why.push(them.shares > 0 ? `You only have ${them.shares} to sell` : 'You have none to sell');
+      }
+      if (me.shares >= n && them.cash < total) why.push(`You only have ${dollars(them.cash)}`);
+    } else {
+      if (buyRefusal === 'shares') why.push(`Sam only has ${them.shares} to sell`);
+      if (sellRefusal === 'cash') why.push(`Sam only has ${dollars(them.cash)}`);
+      if (sellRefusal === 'margin') {
+        let most = n - 1;
+        while (most > 0 && engine.checkTrade(true, most) === 'margin') most--;
+        why.push(most > 0 ? `Your cash only backs selling ${most}` : 'Not enough cash to sell short');
+      }
     }
-    if (!sam && !backed) {
-      const most = Math.max(0, Math.floor((2 * equity) / state.price) + me.shares);
-      why.push(most > 0 ? `Your cash only backs selling ${most}` : 'Not enough cash to sell short');
-    }
-    if (canSell && them.cash < total) why.push(`${sam ? 'You only have' : 'Sam only has'} ${dollars(them.cash)}`);
     $('why').textContent = why.join(' · ');
+  }
+
+  function calledText(call: MarginCall) {
+    const parts = [];
+    if (call.shares > 0) parts.push(`${call.shares} share${call.shares > 1 ? 's' : ''}`);
+    if (call.options > 0) parts.push(`${call.options} option${call.options > 1 ? 's' : ''}`);
+    return `${parts.join(' and ')} bought back for ${dollars(call.cost)}`;
   }
 
   function renderAccount() {
@@ -127,9 +137,17 @@ async function start() {
       row('Cash', (a) => dollars(a.cash)) +
       row('Shares', (a) => (a.shares < 0 ? `owes ${-a.shares}` : String(a.shares))) +
       row('Average price', (a) => (a.shares !== 0 ? dollars(a.averageCost) : '–')) +
+      (state.options.length > 0 && columns.includes(0)
+        ? row('Options value', (a) => (a === state.traders[0] ? signed(a.optionValue) : '–'))
+        : '') +
       (columns.some((i) => state.traders[i].shares < 0)
-        ? row('Cost to buy back', (a) => (a.shares < 0 ? dollars(-a.shares * state.price) : '–')) +
-          row('Margin call at', (a) => (a.shares < 0 ? dollars(a.marginLine) : '–'), (a) => (a.shares < 0 ? -1 : 0))
+        ? row('Cost to buy back', (a) => (a.shares < 0 ? dollars(-a.shares * state.price) : '–'))
+        : '') +
+      (columns.some((i) => state.traders[i].marginAbove > 0 || state.traders[i].marginBelow > 0)
+        ? row('Margin call at',
+          (a) => [a.marginAbove > 0 ? dollars(a.marginAbove) : '',
+            a.marginBelow > 0 ? `under ${dollars(a.marginBelow)}` : ''].filter(Boolean).join('<br>') || '–',
+          (a) => (a.marginAbove > 0 || a.marginBelow > 0 ? -1 : 0))
         : '') +
       row('Unrealized P/L', (a) => signed(a.unrealized), (a) => a.unrealized, 'gap') +
       row('Realized P/L', (a) => signed(a.realized), (a) => a.realized) +
@@ -146,54 +164,86 @@ async function start() {
     return go;
   };
 
+  const REFUSED: Record<string, string> = {
+    margin: 'Not enough cash behind you for that',
+    late: 'Too close to the last day',
+    gone: 'That option is no longer open that day',
+    worthless: 'There was nothing to gain that day',
+  };
+
+  function describe(event: TradeEvent) {
+    if (event.type === 'deposit') {
+      return `${event.toSam ? 'Sam got' : 'Added'} $${(event.quantity * 1000).toLocaleString('en-US')}`;
+    }
+    if (event.type === 'buy' || event.type === 'sell') {
+      // Told from the viewed trader's side.
+      const bought = (event.type === 'buy') !== asSam();
+      let verb = bought ? 'bought' : 'sold';
+      if (!asSam() && event.applied) {
+        if (event.type === 'sell' && event.sharesAfter < 0) verb = 'shorted';
+        if (event.type === 'buy' && event.sharesAfter - event.quantity < 0) verb = 'covered';
+      }
+      return `${asSam() ? 'Sam ' : ''}${verb} ${event.quantity} @ ${dollars(event.price)}`;
+    }
+    const name = optionName({ quantity: event.quantity, strike: event.strike!, call: event.call! });
+    const money = event.applied ? ` ${signed(event.amount)}` : '';
+    if (event.type === 'option') return `${event.written ? 'sold' : 'bought'} ${name}${money}`;
+    if (event.type === 'exercise') return `exercised ${name}${money}`;
+    return `${event.written ? 'bought back' : 'sold back'} ${name}${money}`;
+  }
+
   function tradeItem(event: TradeEvent) {
     const item = document.createElement('li');
     if (!event.applied) {
       item.className = 'skipped';
       const buyerIsSam = event.type === 'sell';
-      item.title = event.refusal === 'margin'
-        ? 'Not enough cash to back a short sale that large'
-        : event.refusal === 'cash'
+      item.title = event.refusal === 'cash'
         ? `${buyerIsSam ? 'Sam' : 'You'} did not have the cash that day`
-        : `${buyerIsSam ? 'You' : 'Sam'} did not have the shares that day`;
+        : event.refusal === 'shares' ? `${buyerIsSam ? 'You' : 'Sam'} did not have the shares that day`
+        : REFUSED[event.refusal];
     }
-    // Told from the viewed trader's side.
-    const bought = (event.type === 'buy') !== asSam();
-    let verb = bought ? 'bought' : 'sold';
-    if (!asSam() && event.applied) {
-      if (event.type === 'sell' && event.sharesAfter < 0) verb = 'shorted';
-      if (event.type === 'buy' && event.sharesAfter - event.quantity < 0) verb = 'covered';
-    }
-    const what = event.type === 'deposit'
-      ? `${event.toSam ? 'Sam got' : 'Added'} $${(event.quantity * 1000).toLocaleString('en-US')}`
-      : `${asSam() ? 'Sam ' : ''}${verb} ${event.quantity} @ ${dollars(event.price)}`;
-
     const remove = document.createElement('button');
     remove.className = 'remove';
     remove.textContent = '×';
     remove.setAttribute('aria-label', 'Remove this trade');
     remove.onclick = () => engine.removeEvent(event.id);
 
-    item.append(goToDay(event.day, what), remove);
+    item.append(goToDay(event.day, describe(event)), remove);
     return item;
   }
 
-  // A margin call is not something you placed, so it has no remove button.
-  function callItem(call: MarginCall) {
+  // What happens by itself has no remove button.
+  function newsItem(day: number, text: string, tone: string) {
     const item = document.createElement('li');
-    item.className = 'call';
-    item.append(goToDay(call.day, `margin call: ${call.shares} bought back @ ${dollars(call.price)}`));
+    item.className = tone;
+    item.append(goToDay(day, text));
     return item;
   }
 
   function renderTrades() {
-    // A future margin call would give away the hidden prices.
-    const calls = state.calls.filter((c) => !hideFuture.checked || c.day <= state.day);
-    $('trades').hidden = state.events.length === 0 && calls.length === 0;
-    // In date order; a call happens before that day's trades.
+    // Something still to come would give away the hidden prices.
+    const known = <T extends { day: number }>(list: T[]) =>
+      list.filter((c) => !hideFuture.checked || c.day <= state.day);
+    const calls = known(state.calls);
+    const ends = known(state.settlements);
+    $('trades').hidden = state.events.length + calls.length + ends.length === 0;
+    // In date order; these happen before that day's trades. What is still ahead
+    // is worded that way and faded.
     const items = [
-      ...calls.map((c) => ({ order: c.day * 2, node: callItem(c) })),
-      ...state.events.map((e) => ({ order: e.day * 2 + 1, node: tradeItem(e) })),
+      ...ends.map((s) => {
+        const ahead = s.day > state.day;
+        const what = s.amount === 0 ? (ahead ? 'will expire worthless' : 'expired worthless')
+          : s.written ? `${ahead ? 'will be' : 'was'} exercised ${signed(s.amount)}`
+          : `${ahead ? 'will pay' : 'paid out'} ${signed(s.amount)}`;
+        const text = `${s.written ? 'sold ' : ''}${optionName(s)} ${what}`;
+        return { order: s.day * 3, node: newsItem(s.day, text, ahead ? 'ahead' : '') };
+      }),
+      ...calls.map((c) => ({
+        order: c.day * 3 + 1,
+        node: newsItem(c.day, `${c.day > state.day ? 'margin call ahead' : 'margin call'}: ${calledText(c)}`,
+          c.day > state.day ? 'call ahead' : 'call'),
+      })),
+      ...state.events.map((e) => ({ order: e.day * 3 + 2, node: tradeItem(e) })),
     ].sort((a, b) => a.order - b.order);
     $('tradeList').replaceChildren(...items.map((i) => i.node));
   }
@@ -204,6 +254,9 @@ async function start() {
     renderAccount();
     renderTrades();
     renderWorld();
+    renderOptions(state, !asSam());
+    $<HTMLButtonElement>('openOptions').disabled = asSam();
+    if (asSam()) showOptions(false);
     $('undo').disabled = state.events.length === 0;
     $('play').textContent = state.playing ? 'Pause' : 'Play';
     $('back').disabled = state.day === 0;
@@ -273,18 +326,28 @@ async function start() {
   });
   $('shapes').replaceChildren(...shapeButtons);
 
-  const showWorld = (open: boolean) => {
-    $('world').hidden = !open;
-    $('openWorld').setAttribute('aria-expanded', String(open));
+  const showPanel = (panel: string, button: string, open: boolean) => {
+    $(panel).hidden = !open;
+    $(button).setAttribute('aria-expanded', String(open));
   };
+  // The two panels share one spot, so opening one closes the other.
+  function showWorld(open: boolean) {
+    showPanel('world', 'openWorld', open);
+    if (open) showPanel('options', 'openOptions', false);
+  }
+  function showOptions(open: boolean) {
+    showPanel('options', 'openOptions', open);
+    if (open) showPanel('world', 'openWorld', false);
+  }
   $('openWorld').onclick = () => showWorld(Boolean($('world').hidden));
+  $('openOptions').onclick = () => showOptions(Boolean($('options').hidden));
 
   const applySettings = () => {
     const read = (id: string) => Math.max(0, Number($<HTMLInputElement>(id).value) || 0);
     engine.setSettings(Math.round(read('yourCash') * 100), Math.round(read('samCash') * 100),
-      Math.floor(read('samShares')));
+      Math.floor(read('samShares')), Math.floor(read('jumpiness')));
   };
-  for (const id of ['yourCash', 'samCash', 'samShares']) $<HTMLInputElement>(id).onchange = applySettings;
+  for (const id of ['yourCash', 'samCash', 'samShares', 'jumpiness']) $<HTMLInputElement>(id).onchange = applySettings;
 
   $('share').onclick = async () => {
     const link = shareLink(engine.state());
@@ -309,6 +372,7 @@ async function start() {
     $<HTMLInputElement>('yourCash').value = String(state.yourCash / 100);
     $<HTMLInputElement>('samCash').value = String(state.samCash / 100);
     $<HTMLInputElement>('samShares').value = String(state.samShares);
+    $<HTMLInputElement>('jumpiness').value = String(state.jumpiness);
   }
 
   // Open a shared world now, and if another link is pasted into this tab.
@@ -331,7 +395,10 @@ async function start() {
   onKey = (e) => {
     if (e.target instanceof HTMLInputElement && e.target.type === 'number') return;
     if (e.target instanceof HTMLSelectElement) return;
-    if (e.key === 'Escape') showWorld(false);
+    if (e.key === 'Escape') {
+      showWorld(false);
+      showOptions(false);
+    }
     const actions: Record<string, () => void> = {
       ' ': () => engine.togglePlay(),
       '1': () => setView(0),

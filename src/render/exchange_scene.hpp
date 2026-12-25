@@ -9,11 +9,19 @@
 
 namespace render {
 
+// An option you hold or have sold, as the scene shows it.
+struct Ticket
+{
+    bool call;
+    bool written;
+};
+
 // What one trader's piles show.
 struct Holdings
 {
     sim::Cents cash;
     std::int64_t shares;   // negative: shares owed to the lender
+    std::vector<Ticket> tickets = {};   // one for each option (only you have any)
 };
 
 // Two traders with a market between them. It only shows what happened;
@@ -56,7 +64,21 @@ public:
         sim::Cents total;
         sim::Cents gain;           // normally a loss
         Holdings after;
+        std::vector<Ticket> boughtBack = {};   // written options closed by force
+        sim::Cents optionTotal = 0;            // and what that cost
     };
+
+    // Something happening to some of your options.
+    struct OptionNews
+    {
+        std::vector<Ticket> tickets;   // the ones concerned
+        bool arriving;                 // from the desk to you; otherwise back to it
+        sim::Cents money;              // paid to you, or by you when negative
+        std::string message;
+        Holdings after;
+    };
+
+    void onOption(const OptionNews& news);
 
     void onForcedCover(const ForcedCover& call);
     void onDeposit(int trader, sim::Cents amount, sim::Cents cashAfter);
@@ -69,7 +91,8 @@ public:
                     const Holdings (&traders)[2]) const;
 
 private:
-    enum class Item { Coin, Crate, Owed };
+    enum class Item { Coin, Crate, Owed, Call, Put, SoldCall, SoldPut };
+    static Item itemFor(Ticket ticket);
 
     struct Flight
     {
@@ -82,6 +105,7 @@ private:
         bool viaMarket;         // false: it simply falls from above
         bool sparkle = false;   // part of a sale that made a profit
         float age = 0.0f;
+        float lift = 0.0f;      // height of the arc when not via the market
     };
 
     struct Popup
@@ -104,6 +128,8 @@ private:
     Model crate_{};
     Model owed_{};             // outline of a borrowed share
     Model vault_{};            // where the lender keeps shares
+    Model desk_{};             // where options come from
+    Model tickets_[4]{};       // call, put, sold call, sold put
     std::vector<Flight> flights_;
     std::vector<Popup> popups_;
     int buyer_ = -1;            // of the latest trade, while it is being shown

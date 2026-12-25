@@ -32,6 +32,8 @@ public:
     // Returns one borrowed share even if the cash is not there (a margin call).
     void forceCover(Cents price);
     void deposit(Cents amount);
+    // Money paid (negative) or received for an option, and any profit it locks in.
+    void settle(Cents cashChange, Cents gain);
 
     bool canBuy(Cents price) const { return cash_ >= price; }
     bool canSell() const { return shares_ > 0; }

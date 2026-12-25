@@ -67,6 +67,12 @@ void Portfolio::deposit(Cents amount)
     deposited_ += amount;   // counted as money put in, so it is never profit
 }
 
+void Portfolio::settle(Cents cashChange, Cents gain)
+{
+    cash_ += cashChange;
+    realized_ += gain;
+}
+
 Cents Portfolio::averageCost() const
 {
     if (shares_ == 0) return 0;

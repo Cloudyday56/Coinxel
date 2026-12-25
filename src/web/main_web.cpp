@@ -62,18 +62,27 @@ val dates()
     return result;
 }
 
+// What your open options are worth to you, and what you would gain closing them.
+struct OptionTotals
+{
+    sim::Cents value = 0;        // owned minus written
+    sim::Cents unrealized = 0;
+};
+
 // One trader's numbers, at the current price.
-val account(const sim::Portfolio& p, sim::Cents price)
+val account(const sim::Portfolio& p, sim::Cents price, OptionTotals options, sim::MarginLines lines)
 {
     val result = val::object();
     result.set("cash", number(p.cash()));
     result.set("shares", number(p.shares()));
     result.set("averageCost", number(p.averageCost()));
-    result.set("unrealized", number(p.unrealized(price)));
+    result.set("unrealized", number(p.unrealized(price) + options.unrealized));
     result.set("realized", number(p.realized()));
-    result.set("totalProfit", number(p.totalProfit(price)));
+    result.set("totalProfit", number(p.totalProfit(price) + options.value));
     result.set("deposited", number(p.deposited()));
-    result.set("marginLine", number(sim::marginCallPrice(p)));   // 0 when not short
+    result.set("optionValue", number(options.value));
+    result.set("marginAbove", number(lines.above));   // 0 when there is no such price
+    result.set("marginBelow", number(lines.below));
     return result;
 }
 
@@ -98,9 +107,49 @@ val state()
         val call = val::object();
         call.set("day", c.day);
         call.set("shares", number(c.shares));
+        call.set("options", c.options);
         call.set("price", number(c.price));
+        call.set("cost", number(c.cost));
         call.set("gain", number(c.gain));
         calls.call<void>("push", call);
+    }
+
+    val settlements = val::array();
+    for (const sim::Settlement& end : all.settlements)
+    {
+        val item = val::object();
+        item.set("day", end.day);
+        item.set("call", end.option.terms.call);
+        item.set("written", end.option.written);
+        item.set("strike", number(end.option.terms.strike));
+        item.set("quantity", end.option.quantity);
+        item.set("price", number(end.price));
+        item.set("amount", number(end.amount));
+        item.set("gain", number(end.gain));
+        settlements.call<void>("push", item);
+    }
+
+    // The options still open today.
+    val options = val::array();
+    OptionTotals totals;
+    for (const sim::OptionHolding& o : now.options)
+    {
+        const sim::Cents value = o.quantity * timeline.optionValue(o.terms, world->day);
+        totals.value += o.written ? -value : value;
+        totals.unrealized += o.written ? o.paid - value : value - o.paid;
+
+        val item = val::object();
+        item.set("id", o.id);
+        item.set("call", o.terms.call);
+        item.set("written", o.written);
+        item.set("strike", number(o.terms.strike));
+        item.set("opened", o.opened);
+        item.set("expiry", o.terms.expiry);
+        item.set("quantity", o.quantity);
+        item.set("paid", number(o.paid));
+        item.set("value", number(value));
+        item.set("payout", number(o.quantity * sim::intrinsicValue(o.terms.call, o.terms.strike, price)));
+        options.call<void>("push", item);
     }
 
     val events = val::array();
@@ -114,28 +163,55 @@ val state()
         event.set("price", number(o.price));
         event.set("gain", number(o.gain));
         event.set("otherGain", number(o.otherGain));
-        const char* refusal = o.refusal == sim::Refusal::BuyerCash      ? "cash"
-                              : o.refusal == sim::Refusal::SellerShares ? "shares"
-                              : o.refusal == sim::Refusal::Margin       ? "margin"
-                                                                        : "";
-        event.set("refusal", std::string(refusal));
+        event.set("amount", number(o.amount));
+        const char* refusals[] = { "", "cash", "shares", "margin", "late", "gone", "worthless" };
+        event.set("refusal", std::string(refusals[static_cast<int>(o.refusal)]));
+
         const auto* added = std::get_if<sim::Deposit>(&o.event.action);
         event.set("toSam", added != nullptr && added->toOther);
+        std::string type = "deposit";
+        int quantity = 0;
+        int ref = 0;   // the opening, for later actions on an option
+        const sim::OpenOption* open = std::get_if<sim::OpenOption>(&o.event.action);
         if (const auto* buy = std::get_if<sim::Buy>(&o.event.action))
         {
-            event.set("type", std::string("buy"));
-            event.set("quantity", buy->quantity);
+            type = "buy";
+            quantity = buy->quantity;
         }
         else if (const auto* sell = std::get_if<sim::Sell>(&o.event.action))
         {
-            event.set("type", std::string("sell"));
-            event.set("quantity", sell->quantity);
+            type = "sell";
+            quantity = sell->quantity;
+        }
+        else if (added)
+        {
+            quantity = static_cast<int>(added->amount / studio::kDeposit);   // thousands
+        }
+        else if (open)
+        {
+            type = "option";
         }
         else
         {
-            event.set("type", std::string("deposit"));
-            event.set("quantity", static_cast<int>(added->amount / studio::kDeposit));   // thousands
+            const auto* close = std::get_if<sim::CloseOption>(&o.event.action);
+            type = close ? "close" : "exercise";
+            ref = close ? close->option : std::get<sim::Exercise>(o.event.action).option;
+            for (const sim::Outcome& other : all.outcomes)
+            {
+                if (other.event.id == ref) open = std::get_if<sim::OpenOption>(&other.event.action);
+            }
         }
+        if (open)
+        {
+            quantity = open->quantity;
+            event.set("call", open->call);
+            event.set("written", open->written);
+            event.set("strike", number(open->strike));
+            event.set("days", open->days);
+        }
+        event.set("type", type);
+        event.set("quantity", quantity);
+        event.set("ref", ref);
         events.call<void>("push", event);
     }
 
@@ -147,14 +223,17 @@ val state()
     result.set("yourCash", number(timeline.settings().yourCash));
     result.set("samCash", number(timeline.settings().otherCash));
     result.set("samShares", number(timeline.settings().otherShares));
+    result.set("jumpiness", timeline.settings().jumpiness);
     result.set("price", number(price));
     val traders = val::array();   // you, then Sam
-    traders.call<void>("push", account(now.portfolio, price));
-    traders.call<void>("push", account(now.other, price));
+    traders.call<void>("push", account(now.portfolio, price, totals, timeline.marginLines(now, world->day)));
+    traders.call<void>("push", account(now.other, price, {}, {}));
     result.set("traders", traders);
     result.set("prices", prices);
     result.set("events", events);
     result.set("calls", calls);
+    result.set("options", options);
+    result.set("settlements", settlements);
     return result;
 }
 
@@ -183,6 +262,52 @@ void deposit(bool toSam, int thousands)
 {
     if (thousands >= 1 && thousands <= 10) studio::act(*world, sim::Deposit{ thousands * studio::kDeposit, toSam });
 }
+// Why an action would be refused today, or "" if it would work. Nothing changes.
+std::string refusalFor(const sim::Action& action)
+{
+    sim::Timeline trial = world->timeline;
+    trial.add(world->day, action);
+    const sim::Refusal refusal = trial.replay(world->day).outcomes.back().refusal;
+    const char* names[] = { "", "cash", "shares", "margin", "late", "gone", "worthless" };
+    return names[static_cast<int>(refusal)];
+}
+
+std::string checkTrade(bool isSell, int quantity)
+{
+    if (!validQuantity(quantity)) return "shares";
+    if (isSell) return refusalFor(sim::Sell{ quantity });
+    return refusalFor(sim::Buy{ quantity });
+}
+
+bool validOption(double strike, int days, int quantity)
+{
+    return whole(strike, sim::Timeline::kMinPrice, sim::Timeline::kMaxPrice) && days >= 1
+           && days <= sim::Timeline::kMaxOptionDays && validQuantity(quantity);
+}
+
+// The premium for one option opened today, when it would expire, and any refusal.
+val quote(bool call, bool written, double strike, int days, int quantity)
+{
+    val result = val::object();
+    if (!validOption(strike, days, quantity)) return val::null();
+    const int expiry = std::min(world->day + days, sim::Timeline::kMaxExpiry);
+    const auto cents = static_cast<sim::Cents>(strike);
+    result.set("expiry", expiry);
+    result.set("premium", number(world->timeline.optionValue({ call, cents, std::max(expiry, world->day) },
+                                                             world->day)));
+    result.set("refusal", refusalFor(sim::OpenOption{ call, written, cents, days, quantity }));
+    return result;
+}
+
+bool openOption(bool call, bool written, double strike, int days, int quantity)
+{
+    return validOption(strike, days, quantity)
+           && studio::act(*world, sim::OpenOption{ call, written, static_cast<sim::Cents>(strike), days, quantity });
+}
+
+bool closeOption(int id) { return studio::act(*world, sim::CloseOption{ id }); }
+bool exercise(int id) { return studio::act(*world, sim::Exercise{ id }); }
+
 void setView(int view) { studio::setPerspective(*world, static_cast<studio::Perspective>(view)); }
 void setDay(int day) { world->playing = false; studio::goTo(*world, day, false); }
 void step(int days) { world->playing = false; studio::goTo(*world, world->day + days); }
@@ -196,22 +321,28 @@ void setShape(int shape)
     if (shape >= 0 && shape < sim::kShapeCount) studio::setShape(*world, static_cast<sim::Shape>(shape));
 }
 void setSpeed(double speed) { studio::setSpeed(*world, static_cast<float>(speed)); }
-void setSettings(double yourCash, double samCash, double samShares)
+void setSettings(double yourCash, double samCash, double samShares, double jumpiness)
 {
     if (!whole(yourCash, 0, 1e12) || !whole(samCash, 0, 1e12) || !whole(samShares, 0, 1e9)) return;
+    if (!whole(jumpiness, 0, 1000)) return;
     studio::setSettings(*world, { static_cast<sim::Cents>(yourCash), static_cast<sim::Cents>(samCash),
-                                  static_cast<std::int64_t>(samShares) });
+                                  static_cast<std::int64_t>(samShares), static_cast<int>(jumpiness) });
 }
 
-// Loads a shared world. settings: your cash, Sam's cash, Sam's shares.
-// events: four numbers each: day, kind (0 buy, 1 sell, 2 deposit), quantity, to Sam.
+// Loads a shared world. settings: your cash, Sam's cash, Sam's shares, jumpiness.
+// events: seven numbers each: day, kind, quantity, flags, strike, days, and the
+// position of the option a later action refers to.
 bool load(val settingsList, val priceList, val eventList)
 {
+    constexpr std::size_t kFields = 7;
     const auto s = emscripten::convertJSArrayToNumberVector<double>(settingsList);
     const auto p = emscripten::convertJSArrayToNumberVector<double>(priceList);
     const auto e = emscripten::convertJSArrayToNumberVector<double>(eventList);
-    if (s.size() != 3 || e.size() % 4 != 0 || e.size() > 4 * sim::Timeline::kMaxEvents) return false;
-    if (!whole(s[0], 0, 1e12) || !whole(s[1], 0, 1e12) || !whole(s[2], 0, 1e9)) return false;
+    if (s.size() != 4 || e.size() % kFields != 0 || e.size() > kFields * sim::Timeline::kMaxEvents) return false;
+    if (!whole(s[0], 0, 1e12) || !whole(s[1], 0, 1e12) || !whole(s[2], 0, 1e9) || !whole(s[3], 0, 1000))
+    {
+        return false;
+    }
 
     std::vector<sim::Cents> prices;
     for (double value : p)
@@ -220,19 +351,37 @@ bool load(val settingsList, val priceList, val eventList)
         prices.push_back(static_cast<sim::Cents>(value));
     }
     std::vector<sim::Placed> events;
-    for (std::size_t i = 0; i < e.size(); i += 4)
+    for (std::size_t i = 0; i < e.size(); i += kFields)
     {
-        if (!whole(e[i], 0, 1e6) || !whole(e[i + 1], 0, 2) || !whole(e[i + 2], 0, 1e6)) return false;
+        for (std::size_t field = 0; field < kFields; ++field)
+        {
+            if (!whole(e[i + field], 0, field == 4 ? 1e12 : 1e6)) return false;
+        }
         const int day = static_cast<int>(e[i]);
+        const int kind = static_cast<int>(e[i + 1]);
         const int quantity = static_cast<int>(e[i + 2]);
-        if (e[i + 1] == 0) events.push_back({ day, sim::Buy{ quantity } });
-        else if (e[i + 1] == 1) events.push_back({ day, sim::Sell{ quantity } });
+        const int flags = static_cast<int>(e[i + 3]);
+        const int ref = static_cast<int>(e[i + 6]);
+        if (kind == 0) events.push_back({ day, sim::Buy{ quantity } });
+        else if (kind == 1) events.push_back({ day, sim::Sell{ quantity } });
         // For money added, quantity counts thousands; older links say 0, meaning one.
-        else events.push_back({ day, sim::Deposit{ std::max(quantity, 1) * studio::kDeposit, e[i + 3] != 0 } });
+        else if (kind == 2)
+        {
+            events.push_back({ day, sim::Deposit{ std::max(quantity, 1) * studio::kDeposit, flags != 0 } });
+        }
+        else if (kind == 3)
+        {
+            events.push_back({ day, sim::OpenOption{ (flags & 1) != 0, (flags & 2) != 0,
+                                                     static_cast<sim::Cents>(e[i + 4]),
+                                                     static_cast<int>(e[i + 5]), quantity } });
+        }
+        else if (kind == 4) events.push_back({ day, sim::CloseOption{ ref } });
+        else if (kind == 5) events.push_back({ day, sim::Exercise{ ref } });
+        else return false;
     }
     return studio::restore(*world,
                            { static_cast<sim::Cents>(s[0]), static_cast<sim::Cents>(s[1]),
-                             static_cast<std::int64_t>(s[2]) },
+                             static_cast<std::int64_t>(s[2]), static_cast<int>(s[3]) },
                            prices, events);
 }
 void beginDrag() { studio::beginDrag(*world); }
@@ -260,6 +409,11 @@ EMSCRIPTEN_BINDINGS(coinxel)
     emscripten::function("sell", &sell);
     emscripten::function("deposit", &deposit);
     emscripten::function("setView", &setView);
+    emscripten::function("checkTrade", &checkTrade);
+    emscripten::function("quote", &quote);
+    emscripten::function("openOption", &openOption);
+    emscripten::function("closeOption", &closeOption);
+    emscripten::function("exercise", &exercise);
     emscripten::function("setDay", &setDay);
     emscripten::function("step", &step);
     emscripten::function("togglePlay", &togglePlay);
