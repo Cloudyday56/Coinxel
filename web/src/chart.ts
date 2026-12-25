@@ -57,6 +57,11 @@ export class Chart {
     this.draw();
   }
 
+  // Only your own view has one: Sam never goes short.
+  private marginLine(state: State) {
+    return this.samsSide ? 0 : state.traders[0].marginLine;
+  }
+
   private lastShown(state: State) {
     return this.hideFuture ? state.day : state.prices.length - 1;
   }
@@ -210,7 +215,10 @@ export class Chart {
     if (!this.editing()) {
       const shown = state.prices.slice(0, last + 1);
       const low = Math.min(...shown);
-      const high = Math.max(...shown);
+      let high = Math.max(...shown);
+      // Make room for the margin line, unless it is so far up it would flatten the curve.
+      const line = this.marginLine(state);
+      if (line > high && line <= high * 3) high = line;
       const room = Math.max(1000, (high - low) * 0.35) * this.zoom;
       this.range = { low: Math.max(0, low - room), high: high + room };
     }
@@ -226,11 +234,28 @@ export class Chart {
     }
 
     const me = state.traders[this.samsSide ? 1 : 0];
-    if (me.shares > 0) {
+    if (me.shares !== 0) {
       const y = this.y(me.averageCost);
       this.line(ctx, PAD.left, y, width - PAD.right, y, '#ffa100', 2);
       ctx.fillStyle = '#d98900';
-      ctx.fillText(this.samsSide ? "Sam's average" : 'your average', width - PAD.right - 80, y - 9);
+      const label = this.samsSide ? "Sam's average" : me.shares < 0 ? 'you sold at' : 'your average';
+      ctx.fillText(label, width - PAD.right - 80, y - 9);
+    }
+
+    const margin = this.marginLine(state);
+    if (margin > 0) {
+      ctx.fillStyle = colour('--loss');
+      ctx.textAlign = 'right';
+      if (margin <= this.range.high) {
+        const y = this.y(margin);
+        ctx.setLineDash([9, 7]);
+        this.line(ctx, PAD.left, y, width - PAD.right, y, colour('--loss'), 2);
+        ctx.setLineDash([]);
+        ctx.fillText(`margin call at ${dollars(margin)}`, width - PAD.right, y + 10);
+      } else {
+        ctx.fillText(`margin call at ${dollars(margin)} ↑`, width - PAD.right, PAD.top);
+      }
+      ctx.textAlign = 'left';
     }
 
     for (let day = 1; day <= last; day++) {
@@ -261,6 +286,17 @@ export class Chart {
         ctx.fill();
         if (event.quantity > 1) ctx.fillText(`×${event.quantity}`, x + 10, y + 15 * side);
       }
+    }
+
+    // A red cross where the lender forced you out.
+    for (const call of state.calls) {
+      if (call.day > last) continue;
+      const cx = this.x(call.day);
+      const cy = this.y(state.prices[call.day]);
+      this.line(ctx, cx - 7, cy - 7, cx + 7, cy + 7, colour('--loss'), 4);
+      this.line(ctx, cx - 7, cy + 7, cx + 7, cy - 7, colour('--loss'), 4);
+      ctx.fillStyle = colour('--loss');
+      ctx.fillText('margin call', cx + 11, cy);
     }
 
     const x = this.x(state.day);

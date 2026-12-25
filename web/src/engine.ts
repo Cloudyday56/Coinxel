@@ -9,9 +9,18 @@ export interface TradeEvent {
   price: number;
   gain: number; // your gain
   otherGain: number; // Sam's gain
-  refusal: '' | 'cash' | 'shares'; // why it could not happen
+  refusal: '' | 'cash' | 'shares' | 'margin'; // why it could not happen
   toSam: boolean; // for deposits
   applied: boolean;
+  sharesAfter: number; // yours; negative when you owe shares
+}
+
+// The lender buying back everything you owe because the price rose too far.
+export interface MarginCall {
+  day: number;
+  shares: number;
+  price: number;
+  gain: number;
 }
 
 export interface Account {
@@ -22,6 +31,7 @@ export interface Account {
   realized: number;
   totalProfit: number;
   deposited: number;
+  marginLine: number; // price that forces a buy-back; 0 when not short
 }
 
 export interface State {
@@ -36,6 +46,7 @@ export interface State {
   traders: [Account, Account]; // you, then Sam
   prices: number[];
   events: TradeEvent[];
+  calls: MarginCall[];
 }
 
 export interface Engine {

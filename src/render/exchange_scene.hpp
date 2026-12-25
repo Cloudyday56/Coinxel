@@ -13,7 +13,7 @@ namespace render {
 struct Holdings
 {
     sim::Cents cash;
-    std::int64_t shares;
+    std::int64_t shares;   // negative: shares owed to the lender
 };
 
 // Two traders with a market between them. It only shows what happened;
@@ -24,7 +24,7 @@ public:
     static constexpr int kYou = 0;
     static constexpr int kSam = 1;
 
-    // Scenery to choose from: a toy game board, or a square at night.
+    // Scenery to choose from: Light (a toy game board) or Dark (under a starry sky).
     static constexpr int kThemes = 2;
     void setTheme(int theme);
     void drawBackground() const;   // call before BeginMode3D
@@ -40,6 +40,7 @@ public:
         sim::Cents total;          // money that changes hands
         int quantity;
         sim::Cents sellerGain;
+        sim::Cents buyerGain;      // only when the buyer is returning borrowed shares
         Holdings buyerAfter;
         Holdings sellerAfter;
     };
@@ -47,6 +48,17 @@ public:
     static float mountainHeight(sim::Cents cash);   // how tall that much money stands
 
     void onTrade(const Trade& trade);
+    // The lender buying back everything a trader owes.
+    struct ForcedCover
+    {
+        int trader;
+        int quantity;
+        sim::Cents total;
+        sim::Cents gain;           // normally a loss
+        Holdings after;
+    };
+
+    void onForcedCover(const ForcedCover& call);
     void onDeposit(int trader, sim::Cents amount, sim::Cents cashAfter);
     void reset();
     void update(float seconds);
@@ -57,7 +69,7 @@ public:
                     const Holdings (&traders)[2]) const;
 
 private:
-    enum class Item { Coin, Crate };
+    enum class Item { Coin, Crate, Owed };
 
     struct Flight
     {
@@ -90,10 +102,13 @@ private:
     Model markets_[kThemes]{};
     Model coin_{};
     Model crate_{};
+    Model owed_{};             // outline of a borrowed share
+    Model vault_{};            // where the lender keeps shares
     std::vector<Flight> flights_;
     std::vector<Popup> popups_;
     int buyer_ = -1;            // of the latest trade, while it is being shown
     float tradeAge_ = 0.0f;
+    float alarm_ = 0.0f;        // seconds left of the red margin call flash
 };
 
 }  // namespace render

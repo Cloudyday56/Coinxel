@@ -10,15 +10,24 @@ namespace sim {
 namespace {
 
 // Shares go from seller to buyer and money the other way, all or nothing.
-Refusal trade(Portfolio& buyer, Portfolio& seller, Cents price, int quantity)
+// A seller who may go short can sell more than they own.
+Refusal trade(Portfolio& buyer, Portfolio& seller, Cents price, int quantity, bool sellerMayShort)
 {
     if (buyer.cash() < price * quantity) return Refusal::BuyerCash;
-    if (seller.shares() < quantity) return Refusal::SellerShares;
+    if (seller.shares() < quantity)
+    {
+        if (!sellerMayShort) return Refusal::SellerShares;
+        // Would the lender accept the position this sale leaves behind?
+        const Cents owed = (quantity - seller.shares()) * price;
+        const Cents equity = seller.cash() + price * quantity - owed;
+        if (equity * 100 < owed * Timeline::kOpenMarginPercent) return Refusal::Margin;
+    }
     for (int i = 0; i < quantity; ++i)
     {
         // Neither can fail after the checks above.
         static_cast<void>(buyer.buy(price));
-        static_cast<void>(seller.sell(price));
+        if (seller.shares() > 0) static_cast<void>(seller.sell(price));
+        else seller.sellShort(price);
     }
     return Refusal::None;
 }
@@ -61,6 +70,14 @@ Cents along(const std::vector<Point>& points, int day)
 }
 
 }  // namespace
+
+Cents marginCallPrice(const Portfolio& portfolio)
+{
+    const std::int64_t owed = -portfolio.shares();
+    if (owed <= 0) return 0;
+    // cash - owed * p < keep% of (owed * p), solved for p.
+    return portfolio.cash() * 100 / (owed * (100 + Timeline::kKeepMarginPercent)) + 1;
+}
 
 Timeline::Timeline(std::uint64_t seed)
 {
@@ -196,31 +213,46 @@ Replay Timeline::replay(int day) const
     result.other = Portfolio{ settings_.otherCash, settings_.otherShares, PriceModel::kStartPrice };
     Portfolio& you = result.portfolio;
     Portfolio& other = result.other;
-    for (const Event& event : ordered)
+    // Every day is visited, not only those with events: a price change alone can
+    // force a short position to close.
+    std::size_t next = 0;
+    for (int today = 0; today <= std::min(day, kDays - 1); ++today)
     {
-        if (event.day > day) break;
+        const Cents current = price(today);
 
-        const Cents today = price(event.day);
-        const Cents realizedBefore = you.realized();
-        const Cents otherBefore = other.realized();
-        Refusal refusal = Refusal::None;
-        if (const Buy* buy = std::get_if<Buy>(&event.action))
+        // Checked before the day's trades, so they act on what is left afterwards.
+        if (you.shares() < 0 && current >= marginCallPrice(you))
         {
-            refusal = trade(you, other, today, buy->quantity);
+            const std::int64_t owed = -you.shares();
+            const Cents realizedBefore = you.realized();
+            while (you.shares() < 0) you.forceCover(current);
+            result.calls.push_back({ today, owed, current, you.realized() - realizedBefore, you.cash() });
         }
-        else if (const Sell* sell = std::get_if<Sell>(&event.action))
+
+        for (; next < ordered.size() && ordered[next].day == today; ++next)
         {
-            refusal = trade(other, you, today, sell->quantity);
+            const Event& event = ordered[next];
+            const Cents realizedBefore = you.realized();
+            const Cents otherBefore = other.realized();
+            Refusal refusal = Refusal::None;
+            if (const Buy* buy = std::get_if<Buy>(&event.action))
+            {
+                refusal = trade(you, other, current, buy->quantity, false);
+            }
+            else if (const Sell* sell = std::get_if<Sell>(&event.action))
+            {
+                refusal = trade(other, you, current, sell->quantity, true);
+            }
+            else
+            {
+                const Deposit& deposit = std::get<Deposit>(event.action);
+                (deposit.toOther ? other : you).deposit(deposit.amount);
+            }
+            result.outcomes.push_back({ event, refusal == Refusal::None, refusal, current,
+                                        you.realized() - realizedBefore,
+                                        other.realized() - otherBefore,
+                                        you.cash(), you.shares(), other.cash(), other.shares() });
         }
-        else
-        {
-            const Deposit& deposit = std::get<Deposit>(event.action);
-            (deposit.toOther ? other : you).deposit(deposit.amount);
-        }
-        result.outcomes.push_back({ event, refusal == Refusal::None, refusal, today,
-                                    you.realized() - realizedBefore,
-                                    other.realized() - otherBefore,
-                                    you.cash(), you.shares(), other.cash(), other.shares() });
     }
     return result;
 }

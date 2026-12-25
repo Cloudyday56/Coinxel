@@ -88,8 +88,9 @@ button small { display: block; font-size: 13px; opacity: 0.9; }
 
 #tradeList { list-style: none; margin: 0; padding: 0; max-height: 26vh; overflow-y: auto; font-size: 14px; }
 #tradeList li { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
-#tradeList li button.go { --fill: transparent; box-shadow: none; color: var(--ink); text-align: left; padding: 2px 0; }
+#tradeList li button.go { --fill: transparent; box-shadow: none; color: var(--ink); text-align: left; padding: 2px 0; white-space: normal; min-width: 0; }
 #tradeList li button.remove { flex: 0 0 24px; padding: 0; border-radius: 8px; box-shadow: none; }
+#tradeList li.call button.go { color: var(--loss); }
 #tradeList li.skipped { color: var(--muted); text-decoration: line-through; }
 
 .controls { margin-top: 0; }
@@ -140,8 +141,8 @@ button small { display: block; font-size: 13px; opacity: 0.9; }
 #timeline.big { left: 318px; right: 328px; }
 .controls { flex-wrap: wrap; }
 
-/* The Night scene doubles as a dark mode. */
-body.night {
+/* The Dark scene darkens the panels too. */
+body.dark {
   --ink: #eeeafc;
   --muted: #a9a3c8;
   --gain: #5fd98a;

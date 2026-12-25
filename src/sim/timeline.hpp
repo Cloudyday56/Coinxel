@@ -24,7 +24,7 @@ struct Event
 };
 
 // Why a trade could not happen.
-enum class Refusal { None, BuyerCash, SellerShares };
+enum class Refusal { None, BuyerCash, SellerShares, Margin };
 
 // What happened to one event when it was replayed.
 struct Outcome
@@ -41,11 +41,25 @@ struct Outcome
     std::int64_t otherSharesAfter;
 };
 
+// The lender buying back every share you owe, because the price rose too far.
+struct MarginCall
+{
+    int day;
+    std::int64_t shares;   // how many were bought back
+    Cents price;
+    Cents gain;            // your realized gain, normally a loss
+    Cents cashAfter;       // can be negative: a debt
+};
+
+// The lowest price at which a short position is closed by force, or 0 when not short.
+Cents marginCallPrice(const Portfolio& portfolio);
+
 struct Replay
 {
     Portfolio portfolio;   // yours
     Portfolio other;       // the trader you deal with
     std::vector<Outcome> outcomes;
+    std::vector<MarginCall> calls;
 };
 
 // The starting position of both traders.
@@ -94,6 +108,9 @@ public:
     static constexpr std::size_t kMaxEvents = 200;
     static constexpr int kMaxQuantity = 99;
     static constexpr Cents kDepositAmount = 100'000;   // $1,000.00
+    // Short selling. "Equity" is your cash minus the cost of buying back what you owe.
+    static constexpr int kOpenMarginPercent = 50;      // of the value owed, to sell short
+    static constexpr int kKeepMarginPercent = 30;      // below this, the lender steps in
     bool restore(Settings settings, const std::vector<Cents>& prices, const std::vector<Placed>& events);
 
     // Moves one day's price by 'delta'. Days within 'radius' follow partway.
@@ -107,7 +124,8 @@ public:
     bool undo();                       // removes the most recently added event
 
     // Applies every event up to and including 'day', in date order.
-    // A trade needs cash on one side and shares on the other.
+    // A trade needs cash on one side and shares on the other. You (not the other
+    // trader) may sell shares you do not have: see the margin rules below.
     Replay replay(int day) const;
 
 private:

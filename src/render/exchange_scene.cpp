@@ -19,6 +19,11 @@ constexpr float kShowTrade = 2.2f;   // seconds that BUYER and SELLER stay up
 
 constexpr Vector3 kCounter = { 0.0f, 1.25f, 0.7f };   // front of the stall
 
+// The lender's vault stands in the near corner, between the two sides.
+constexpr Vector3 kVault = { 5.4f, 0.0f, 5.4f };
+constexpr Vector3 kVaultDoor = { 5.4f, 1.0f, 6.9f };
+constexpr float kAlarm = 1.6f;   // seconds of red flashing after a margin call
+
 // Sam's side mirrors yours through the middle of the island.
 Vector3 onSide(int trader, Vector3 p)
 {
@@ -121,11 +126,13 @@ ExchangeScene::ExchangeScene()
     markets_[1] = loadModel("market_night.glb", shader_);
     coin_ = loadModel("coin_voxel.glb", shader_);
     crate_ = loadModel("crate_voxel.glb", shader_);
+    owed_ = loadModel("crate_owed.glb", shader_);
+    vault_ = loadModel("vault.glb", shader_);
 }
 
 ExchangeScene::~ExchangeScene()
 {
-    for (Model* model : { &floors_[0], &floors_[1], &markets_[0], &markets_[1], &coin_, &crate_ })
+    for (Model* model : { &floors_[0], &floors_[1], &markets_[0], &markets_[1], &coin_, &crate_, &owed_, &vault_ })
     {
         UnloadModel(*model);
     }
@@ -141,8 +148,8 @@ void ExchangeScene::drawBackground() const
 {
     const int width = GetScreenWidth();
     const int height = GetScreenHeight();
-    constexpr Color top[kThemes] = { { 255, 226, 196, 255 }, { 18, 16, 48, 255 } };
-    constexpr Color bottom[kThemes] = { { 255, 246, 226, 255 }, { 88, 56, 120, 255 } };
+    constexpr Color top[kThemes] = { { 255, 226, 196, 255 }, { 13, 11, 36, 255 } };
+    constexpr Color bottom[kThemes] = { { 255, 246, 226, 255 }, { 68, 42, 96, 255 } };
     DrawRectangleGradientV(0, 0, width, height, top[theme_], bottom[theme_]);
 
     if (theme_ == 1)   // square stars, scattered the same way every frame
@@ -176,29 +183,65 @@ void ExchangeScene::onTrade(const Trade& t)
     }
 
     // Crates: seller -> market -> buyer, a little later so the two streams cross.
+    // Borrowed ones start at the vault; ones being returned end there.
+    const auto owedBy = [](std::int64_t shares) { return shares < 0 ? (int)-shares : 0; };
+    const int borrowed = std::min(t.quantity, owedBy(t.sellerAfter.shares));
+    const int returned = std::min(t.quantity, owedBy(t.buyerAfter.shares - t.quantity));
     const int crates = std::min(t.quantity, kMaxFlyingCrates);
     for (int i = 0; i < crates; ++i)
     {
-        flights_.push_back({ Item::Crate, crateSlot(seller, (int)t.sellerAfter.shares + i),
-                             crateSlot(t.buyer, (int)t.buyerAfter.shares - crates + i),
-                             0.3f + 0.08f * (float)i, 1.4f, t.buyer, true });
+        // The seller's own crates leave first, then borrowed ones.
+        const bool fromVault = i >= crates - borrowed;   // only some are drawn
+        const bool toVault = i < returned;
+        const int held = (int)std::max<std::int64_t>(t.sellerAfter.shares, 0);
+        const int kept = std::min(t.quantity - returned, crates);
+        const Vector3 from = fromVault ? kVaultDoor : crateSlot(seller, held + i);
+        const Vector3 to = toVault ? kVaultDoor
+            : crateSlot(t.buyer, (int)t.buyerAfter.shares - kept + std::max(0, i - returned));
+        flights_.push_back({ Item::Crate, from, to, 0.3f + 0.08f * (float)i, 1.4f,
+                             toVault ? -1 : t.buyer, true });
     }
 
     popups_.push_back({ t.buyer, "Paid " + sim::formatDollars(t.total), DARKBLUE });
-    if (t.sellerGain > 0)
+    const auto result = [this](int trader, sim::Cents gain) {
+        if (gain > 0) popups_.push_back({ trader, "+" + sim::formatDollars(gain) + " gain!", DARKGREEN });
+        else if (gain < 0) popups_.push_back({ trader, sim::formatDollars(gain) + " loss", MAROON });
+        else popups_.push_back({ trader, "Broke even", DARKGRAY });
+    };
+    if (borrowed > 0) popups_.push_back({ seller, "Borrowed " + std::to_string(borrowed), MAROON });
+    // Selling only borrowed shares is not a gain or a loss yet.
+    if (borrowed < t.quantity) result(seller, t.sellerGain);
+    if (returned > 0)
     {
-        popups_.push_back({ seller, "+" + sim::formatDollars(t.sellerGain) + " gain!", DARKGREEN });
-    }
-    else if (t.sellerGain < 0)
-    {
-        popups_.push_back({ seller, sim::formatDollars(t.sellerGain) + " loss", MAROON });
-    }
-    else
-    {
-        popups_.push_back({ seller, "Broke even", DARKGRAY });
+        popups_.push_back({ t.buyer, "Returned " + std::to_string(returned), DARKPURPLE });
+        result(t.buyer, t.buyerGain);
     }
     buyer_ = t.buyer;
     tradeAge_ = 0.0f;
+}
+
+void ExchangeScene::onForcedCover(const ForcedCover& call)
+{
+    // The money leaves your mountain and the owed shares go back to the vault.
+    const int coins = std::clamp(coinsFor(call.total), 1, kMaxRainingCoins / 3);
+    const int left = std::max(0, coinsFor(call.after.cash));
+    for (int i = 0; i < coins; ++i)
+    {
+        flights_.push_back({ Item::Coin, coinSlot(call.trader, left + i), kVaultDoor,
+                             0.02f * (float)i, 1.4f, -1, true });
+    }
+    for (int i = 0; i < std::min(call.quantity, kMaxFlyingCrates); ++i)
+    {
+        flights_.push_back({ Item::Owed, crateSlot(call.trader, i), kVaultDoor,
+                             0.3f + 0.08f * (float)i, 1.4f, -1, true });
+    }
+    popups_.clear();   // nothing should hide this
+    popups_.push_back({ call.trader, "MARGIN CALL!", RED });
+    popups_.push_back({ call.trader, "Bought back " + std::to_string(call.quantity) + " for "
+                                         + sim::formatDollars(call.total), MAROON });
+    if (call.gain < 0) popups_.push_back({ call.trader, sim::formatDollars(call.gain) + " loss", MAROON });
+    buyer_ = -1;
+    alarm_ = kAlarm;
 }
 
 void ExchangeScene::onDeposit(int trader, sim::Cents amount, sim::Cents cashAfter)
@@ -229,6 +272,7 @@ void ExchangeScene::reset()
     flights_.clear();
     popups_.clear();
     buyer_ = -1;
+    alarm_ = 0.0f;
 }
 
 void ExchangeScene::update(float seconds)
@@ -238,6 +282,7 @@ void ExchangeScene::update(float seconds)
     std::erase_if(flights_, [](const Flight& f) { return f.age >= f.delay + f.duration; });
     std::erase_if(popups_, [](const Popup& p) { return p.age >= kShowTrade; });
 
+    alarm_ = std::max(0.0f, alarm_ - seconds);
     tradeAge_ += seconds;
     if (tradeAge_ >= kShowTrade) buyer_ = -1;
 }
@@ -250,7 +295,7 @@ int ExchangeScene::incoming(Item item, int trader) const
 
 void ExchangeScene::drawItem(Item item, Vector3 position, float spin) const
 {
-    const Model& model = (item == Item::Coin) ? coin_ : crate_;
+    const Model& model = item == Item::Coin ? coin_ : item == Item::Crate ? crate_ : owed_;
     DrawModelEx(model, position, { 1.0f, 0.0f, 0.0f }, spin, { 1.0f, 1.0f, 1.0f }, WHITE);
 }
 
@@ -258,6 +303,7 @@ void ExchangeScene::draw3D(const Holdings (&traders)[2]) const
 {
     DrawModel(floors_[theme_], { 0.0f, 0.0f, 0.0f }, 1.0f, WHITE);
     DrawModel(markets_[theme_], { 0.0f, 0.0f, 0.0f }, 1.0f, WHITE);
+    DrawModel(vault_, kVault, 1.0f, WHITE);
 
     for (int trader : { kYou, kSam })
     {
@@ -282,6 +328,10 @@ void ExchangeScene::draw3D(const Holdings (&traders)[2]) const
         const int crates = std::min((int)traders[trader].shares, kMaxCrates)
                            - incoming(Item::Crate, trader);
         for (int i = 0; i < crates; ++i) drawItem(Item::Crate, crateSlot(trader, i), 0.0f);
+
+        // Owed shares stand where owned ones would, as empty red frames.
+        const int owed = (int)std::clamp<std::int64_t>(-traders[trader].shares, 0, kMaxCrates);
+        for (int i = 0; i < owed; ++i) drawItem(Item::Owed, crateSlot(trader, i), 0.0f);
     }
 
     for (const Flight& f : flights_)
@@ -315,8 +365,8 @@ void ExchangeScene::drawLabels(const Camera3D& camera, sim::Cents price, sim::Ce
     // The price tag floating over the market, with an arrow for the last move.
     const Color color = lastChange > 0 ? DARKGREEN : lastChange < 0 ? MAROON : DARKGRAY;
     const std::string priceText = "1 share: " + sim::formatDollars(price);
-    // The night kiosk has a taller roof.
-    Vector2 top = GetWorldToScreen({ 0.0f, theme_ == 1 ? 5.3f : 4.5f, 0.0f }, camera);
+    // The dark theme's screen is taller than the striped awning.
+    Vector2 top = GetWorldToScreen({ 0.0f, theme_ == 1 ? 5.1f : 4.5f, 0.0f }, camera);
     top.y = std::max(top.y, 108.0f);   // stay clear of the page's view buttons
     const float width = textWidth(priceText, 30) + 58.0f;
     const float left = top.x - width / 2;
@@ -333,6 +383,18 @@ void ExchangeScene::drawLabels(const Camera3D& camera, sim::Cents price, sim::Ce
         DrawTriangle({ ax - 10, top.y - 9 }, { ax, top.y + 9 }, { ax + 10, top.y - 9 }, color);
     }
 
+    if (alarm_ > 0.0f)   // a pulsing red frame round the whole view
+    {
+        const float pulse = 0.5f + 0.5f * std::cos(alarm_ * 12.0f);
+        for (int ring = 0; ring < 6; ++ring)
+        {
+            DrawRectangleLinesEx({ 8.0f * ring, 8.0f * ring, (float)GetScreenWidth() - 16.0f * ring,
+                                   (float)GetScreenHeight() - 16.0f * ring },
+                                 8.0f, Fade(RED, pulse * alarm_ / kAlarm * (0.6f - 0.09f * ring)));
+        }
+    }
+    drawTag(camera, { kVault.x, 2.9f, kVault.z }, "LENDER", 20, DARKGRAY);
+
     for (int trader : { kYou, kSam })
     {
         std::string name = trader == kYou ? "YOU" : "SAM";
@@ -341,8 +403,21 @@ void ExchangeScene::drawLabels(const Camera3D& camera, sim::Cents price, sim::Ce
         const Vector2 screen = GetWorldToScreen(at, camera);
         // Step below the price tag rather than cover it.
         const bool covers = std::abs(screen.x - top.x) < width / 2 + 40.0f && std::abs(screen.y - top.y) < 50.0f;
-        drawTag(camera, at, name, 22, trader == kYou ? DARKBLUE : DARKPURPLE,
+        // Each name matches the colour of its side's tiles.
+        const Color side[kThemes][2] = { { DARKBLUE, DARKPURPLE }, { DARKGREEN, { 176, 82, 20, 255 } } };
+        drawTag(camera, at, name, 22, side[theme_][trader],
                 covers ? screen.y - top.y - 52.0f : 0.0f);
+
+        if (traders[trader].shares < 0)
+        {
+            drawTag(camera, crateSlot(trader, 2), "owes " + std::to_string(-traders[trader].shares),
+                    20, MAROON, 34.0f);
+        }
+        if (traders[trader].cash < 0)
+        {
+            drawTag(camera, onSide(trader, { kMountain.x, 0.8f, kMountain.z }),
+                    "debt " + sim::formatDollars(-traders[trader].cash), 22, RED);
+        }
 
         const int hidden = coinsFor(traders[trader].cash) - kMaxCoins;
         if (hidden > 0)

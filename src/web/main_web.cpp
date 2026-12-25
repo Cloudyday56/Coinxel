@@ -73,6 +73,7 @@ val account(const sim::Portfolio& p, sim::Cents price)
     result.set("realized", number(p.realized()));
     result.set("totalProfit", number(p.totalProfit(price)));
     result.set("deposited", number(p.deposited()));
+    result.set("marginLine", number(sim::marginCallPrice(p)));   // 0 when not short
     return result;
 }
 
@@ -89,18 +90,33 @@ val state()
         prices.call<void>("push", number(timeline.price(day)));
     }
 
+    // The whole timeline, including what has not happened yet on this day.
+    const sim::Replay all = timeline.replay(sim::Timeline::kDays - 1);
+    val calls = val::array();
+    for (const sim::MarginCall& c : all.calls)
+    {
+        val call = val::object();
+        call.set("day", c.day);
+        call.set("shares", number(c.shares));
+        call.set("price", number(c.price));
+        call.set("gain", number(c.gain));
+        calls.call<void>("push", call);
+    }
+
     val events = val::array();
-    for (const sim::Outcome& o : timeline.replay(sim::Timeline::kDays - 1).outcomes)
+    for (const sim::Outcome& o : all.outcomes)
     {
         val event = val::object();
         event.set("id", o.event.id);
         event.set("day", o.event.day);
         event.set("applied", o.applied);
+        event.set("sharesAfter", number(o.sharesAfter));   // yours; negative when short
         event.set("price", number(o.price));
         event.set("gain", number(o.gain));
         event.set("otherGain", number(o.otherGain));
         const char* refusal = o.refusal == sim::Refusal::BuyerCash      ? "cash"
                               : o.refusal == sim::Refusal::SellerShares ? "shares"
+                              : o.refusal == sim::Refusal::Margin       ? "margin"
                                                                         : "";
         event.set("refusal", std::string(refusal));
         const auto* added = std::get_if<sim::Deposit>(&o.event.action);
@@ -138,6 +154,7 @@ val state()
     result.set("traders", traders);
     result.set("prices", prices);
     result.set("events", events);
+    result.set("calls", calls);
     return result;
 }
 

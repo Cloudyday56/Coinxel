@@ -26,11 +26,11 @@ void animate(Studio& s, const sim::Outcome& o)
     const render::Holdings sam{ o.otherCashAfter, o.otherSharesAfter };
     if (const auto* buy = std::get_if<sim::Buy>(&o.event.action))
     {
-        s.scene.onTrade({ Scene::kYou, o.price * buy->quantity, buy->quantity, o.otherGain, you, sam });
+        s.scene.onTrade({ Scene::kYou, o.price * buy->quantity, buy->quantity, o.otherGain, o.gain, you, sam });
     }
     else if (const auto* sell = std::get_if<sim::Sell>(&o.event.action))
     {
-        s.scene.onTrade({ Scene::kSam, o.price * sell->quantity, sell->quantity, o.gain, sam, you });
+        s.scene.onTrade({ Scene::kSam, o.price * sell->quantity, sell->quantity, o.gain, o.otherGain, sam, you });
     }
     else
     {
@@ -38,6 +38,34 @@ void animate(Studio& s, const sim::Outcome& o)
         s.scene.onDeposit(deposit.toOther ? Scene::kSam : Scene::kYou, deposit.amount,
                           deposit.toOther ? sam.cash : you.cash);
     }
+}
+
+bool calledToday(const Studio& s)
+{
+    for (const sim::MarginCall& call : s.timeline.replay(s.day).calls)
+    {
+        if (call.day == s.day) return true;
+    }
+    return false;
+}
+
+void animateCall(Studio& s)
+{
+    const sim::Replay replay = s.timeline.replay(s.day);
+    for (const sim::MarginCall& call : replay.calls)
+    {
+        if (call.day != s.day) continue;
+        s.scene.onForcedCover({ render::ExchangeScene::kYou, (int)call.shares, call.shares * call.price,
+                                call.gain, { call.cashAfter, 0 } });
+    }
+}
+
+// After the price is edited: play the margin call the moment it starts to apply.
+void priceEdited(Studio& s, bool calledBefore)
+{
+    const bool calledNow = calledToday(s);
+    if (calledNow && !calledBefore) animateCall(s);
+    else if (!calledNow && calledBefore) s.scene.reset();
 }
 
 // Call after anything that changes what the world shows.
@@ -65,8 +93,10 @@ void goTo(Studio& s, int day, bool mayAnimate)
     if (!nextDay)
     {
         s.scene.reset();
+        animateCall(s);   // jumping straight to the day of a call still shows it
         return;
     }
+    animateCall(s);       // happens before the day's trades
     for (const sim::Outcome& o : s.timeline.replay(day).outcomes)
     {
         if (o.event.day == day) animate(s, o);
@@ -189,14 +219,18 @@ void beginDrag(Studio& s)
 void dragPrice(Studio& s, int day, sim::Cents price, int radius)
 {
     if (!s.beforeDrag || day < 0 || day >= sim::Timeline::kDays) return;
+    const bool calledBefore = calledToday(s);
     s.timeline = *s.beforeDrag;
     s.timeline.nudge(day, price - s.timeline.price(day), std::clamp(radius, 0, 40));
+    priceEdited(s, calledBefore);
     changed(s);
 }
 
 void paint(Studio& s, int fromDay, sim::Cents fromPrice, int toDay, sim::Cents toPrice)
 {
+    const bool calledBefore = calledToday(s);
     s.timeline.paint(fromDay, fromPrice, toDay, toPrice);
+    priceEdited(s, calledBefore);
     changed(s);
 }
 

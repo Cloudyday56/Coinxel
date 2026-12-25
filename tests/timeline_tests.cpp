@@ -67,13 +67,15 @@ TEST_CASE("editing a price recalculates past trades")
 TEST_CASE("events happen in date order, not the order they were added")
 {
     Timeline t{ 42 };
+    setPrice(t, 10, 8'000);
+    setPrice(t, 20, 9'000);
     t.add(20, Sell{});
-    REQUIRE_FALSE(t.replay(59).outcomes.front().applied);   // nothing to sell yet
+    t.add(10, Buy{});   // added second, happens first
 
-    t.add(10, Buy{});
     const auto replay = t.replay(59);
     REQUIRE(replay.outcomes.size() == 2);
-    REQUIRE(replay.outcomes[1].applied);
+    REQUIRE(replay.outcomes[0].event.day == 10);
+    REQUIRE(replay.portfolio.realized() == 1'000);
     REQUIRE(replay.portfolio.shares() == 0);
 }
 
@@ -106,7 +108,7 @@ TEST_CASE("a trade of several shares happens in full or not at all")
     setPrice(t, 10, 10'000);
     setPrice(t, 20, 11'000);
     t.add(10, Buy{ 3 });
-    t.add(20, Sell{ 4 });   // only 3 are owned
+    t.add(20, Sell{ 50 });  // the other trader cannot pay for this many
 
     auto replay = t.replay(59);
     REQUIRE(replay.outcomes[0].applied);
@@ -286,4 +288,104 @@ TEST_CASE("money added again and again becomes one entry")
 
     const std::vector<Cents> prices(Timeline::kDays, 10'000);
     REQUIRE(t.restore({}, prices, { { 3, Deposit{ 50'000'000 } } }));
+}
+
+// A world with one price everywhere, so only the chosen days move.
+static Timeline flatWorld()
+{
+    Timeline t{ 42 };
+    t.regenerate(42, sim::Shape::Flat);   // $100 every day
+    return t;
+}
+
+TEST_CASE("selling short and buying back cheaper makes money")
+{
+    Timeline t = flatWorld();
+    t.paint(30, 8'000, 59, 8'000);
+    t.add(10, Sell{ 5 });
+
+    const auto open = t.replay(10);
+    REQUIRE(open.portfolio.shares() == -5);
+    REQUIRE(open.portfolio.cash() == 150'000);
+    REQUIRE(open.portfolio.averageCost() == 10'000);
+    REQUIRE(open.other.shares() == 25);
+    REQUIRE(t.replay(30).portfolio.unrealized(t.price(30)) == 10'000);
+
+    t.add(30, Buy{ 5 });
+    const auto closed = t.replay(59);
+    REQUIRE(closed.portfolio.shares() == 0);
+    REQUIRE(closed.portfolio.cash() == 110'000);
+    REQUIRE(closed.portfolio.realized() == 10'000);
+    REQUIRE(closed.portfolio.totalProfit(t.price(59)) == 10'000);
+}
+
+TEST_CASE("one trade can pass through zero in either direction")
+{
+    Timeline t = flatWorld();
+    t.add(1, Buy{ 2 });
+    t.add(2, Sell{ 5 });   // sells the 2 owned and borrows 3
+    REQUIRE(t.replay(2).portfolio.shares() == -3);
+    t.add(3, Buy{ 4 });    // returns 3 and owns 1
+    REQUIRE(t.replay(3).portfolio.shares() == 1);
+    REQUIRE(t.replay(3).portfolio.cash() == 90'000);
+    REQUIRE(t.replay(3).portfolio.averageCost() == 10'000);
+}
+
+TEST_CASE("a short sale needs half its value as margin")
+{
+    Timeline t = flatWorld();
+    t.add(1, Sell{ 21 });   // $2,100 owed against $1,000 of equity
+    REQUIRE(t.replay(1).outcomes[0].refusal == sim::Refusal::Margin);
+    REQUIRE(t.replay(1).portfolio.shares() == 0);
+
+    t.add(2, Sell{ 20 });
+    REQUIRE(t.replay(2).portfolio.shares() == -20);
+}
+
+TEST_CASE("the other trader cannot sell short")
+{
+    Timeline t = flatWorld();
+    t.setSettings({ 1'000'000, 300'000, 2 });
+    t.add(1, Buy{ 3 });
+    REQUIRE(t.replay(1).outcomes[0].refusal == sim::Refusal::SellerShares);
+}
+
+TEST_CASE("a price rise past the margin line forces the shares to be bought back")
+{
+    Timeline t = flatWorld();
+    t.add(1, Sell{ 5 });
+    const Cents line = sim::marginCallPrice(t.replay(1).portfolio);
+    REQUIRE(line == 23'077);
+
+    t.paint(20, line - 1, 20, line - 1);
+    REQUIRE(t.replay(59).calls.empty());
+
+    t.paint(20, line, 20, line);
+    const auto after = t.replay(59);   // the price is back to $100, but too late
+    REQUIRE(after.calls.size() == 1);
+    REQUIRE(after.calls[0].day == 20);
+    REQUIRE(after.calls[0].shares == 5);
+    REQUIRE(after.calls[0].gain == 50'000 - 5 * line);
+    REQUIRE(after.portfolio.shares() == 0);
+    REQUIRE(t.replay(19).portfolio.shares() == -5);   // not yet, the day before
+}
+
+TEST_CASE("money added in time prevents a margin call")
+{
+    Timeline t = flatWorld();
+    t.add(1, Sell{ 5 });
+    t.paint(20, 25'000, 20, 25'000);
+    t.add(19, Deposit{ 100'000 });
+    REQUIRE(t.replay(59).calls.empty());
+}
+
+TEST_CASE("a price jump can leave a debt")
+{
+    Timeline t = flatWorld();
+    t.add(1, Sell{ 20 });
+    t.paint(2, 20'000, 2, 20'000);
+
+    const auto replay = t.replay(2);
+    REQUIRE(replay.calls[0].cashAfter == -100'000);
+    REQUIRE(replay.portfolio.totalProfit(t.price(2)) == -200'000);
 }

@@ -3,7 +3,7 @@
 namespace sim {
 namespace {
 
-// total / count, rounded to the nearest cent (halves go up). Both are non-negative.
+// total / count, rounded to the nearest cent (halves go up). Both must have the same sign.
 Cents roundedShare(Cents total, std::int64_t count)
 {
     return (total + count / 2) / count;
@@ -17,10 +17,33 @@ TradeResult Portfolio::buy(Cents price)
     {
         return TradeResult::NotEnoughCash;
     }
+    if (shares_ < 0)
+    {
+        forceCover(price);   // buying while short returns a borrowed share
+        return TradeResult::Ok;
+    }
     cash_ -= price;
     costBasis_ += price;
     ++shares_;
     return TradeResult::Ok;
+}
+
+void Portfolio::sellShort(Cents price)
+{
+    cash_ += price;
+    costBasis_ -= price;
+    --shares_;
+}
+
+void Portfolio::forceCover(Cents price)
+{
+    if (shares_ >= 0) return;
+    // What one of the borrowed shares was sold for.
+    const Cents received = roundedShare(-costBasis_, -shares_);
+    cash_ -= price;
+    costBasis_ += received;
+    realized_ += received - price;
+    ++shares_;
 }
 
 TradeResult Portfolio::sell(Cents price)
@@ -46,7 +69,8 @@ void Portfolio::deposit(Cents amount)
 
 Cents Portfolio::averageCost() const
 {
-    return shares_ == 0 ? 0 : roundedShare(costBasis_, shares_);
+    if (shares_ == 0) return 0;
+    return shares_ > 0 ? roundedShare(costBasis_, shares_) : roundedShare(-costBasis_, -shares_);
 }
 
 Cents Portfolio::unrealized(Cents price) const
