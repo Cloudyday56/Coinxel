@@ -3,6 +3,7 @@ import { Chart } from './chart';
 import { loadEngine, type Account, type MarginCall, type State, type TradeEvent } from './engine';
 import { dollars, signed } from './format';
 import { optionName, optionsUi } from './options';
+import { futureName, futuresUi } from './futures';
 import { openLink, shareLink } from './share';
 
 const $ = <T extends HTMLElement = HTMLButtonElement>(id: string) => document.getElementById(id) as T;
@@ -40,6 +41,8 @@ async function start() {
   }
   themeButtons.forEach((b, i) => (b.onclick = () => setTheme(i)));
   setTheme(Number(localStorage.getItem('coinxel-scene')));
+  // Until its first frame the 3D canvas is black, so show it only after that.
+  requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.add('ready')));
 
   // ---- chart tools and size ----
   const setTool = (tool: 'bend' | 'draw') => {
@@ -66,6 +69,7 @@ async function start() {
   };
   let state: State = engine.state();
   const renderOptions = optionsUi(engine, dates);
+  const renderFutures = futuresUi(engine, dates);
   // 0 overview, 1 you, 2 Sam. In Sam's view the buttons act as Sam.
   let view = 0;
   const asSam = () => view === 2;
@@ -83,6 +87,8 @@ async function start() {
     const covering = !sam && me.shares < 0;
     const shorting = !sam && me.shares <= 0;
     const borrowed = sam ? 0 : n - Math.max(0, me.shares);
+    // Sam selling is you buying, which money set aside for futures can block.
+    const held = sam && engine.checkTrade(false, n) === 'reserved';
     const buyRefusal = sam ? '' : engine.checkTrade(false, n);
     const sellRefusal = sam ? '' : engine.checkTrade(true, n);
 
@@ -93,7 +99,7 @@ async function start() {
     $('sell').innerHTML = shorting ? `Sell short${small(amount)}`
       : `${sam ? 'Sam sells' : 'Sell'} ${n}${small(borrowed > 0 ? `${borrowed} borrowed` : dollars(total))}`;
     $('buy').disabled = sam ? me.cash < total || them.shares < n : buyRefusal !== '';
-    $('sell').disabled = sam ? me.shares < n || them.cash < total : sellRefusal !== '';
+    $('sell').disabled = sam ? me.shares < n || them.cash < total || held : sellRefusal !== '';
 
     // Say why a button is off, and announce a margin call on the day it happens.
     const why: string[] = [];
@@ -104,8 +110,10 @@ async function start() {
         why.push(them.shares > 0 ? `You only have ${them.shares} to sell` : 'You have none to sell');
       }
       if (me.shares >= n && them.cash < total) why.push(`You only have ${dollars(them.cash)}`);
+      else if (held) why.push(`${dollars(them.setAside)} of your cash is set aside for futures`);
     } else {
       if (buyRefusal === 'shares') why.push(`Sam only has ${them.shares} to sell`);
+      if (buyRefusal === 'reserved') why.push(`${dollars(me.setAside)} of your cash is set aside for futures`);
       if (sellRefusal === 'cash') why.push(`Sam only has ${dollars(them.cash)}`);
       if (sellRefusal === 'margin') {
         let most = n - 1;
@@ -120,7 +128,9 @@ async function start() {
     const parts = [];
     if (call.shares > 0) parts.push(`${call.shares} share${call.shares > 1 ? 's' : ''}`);
     if (call.options > 0) parts.push(`${call.options} option${call.options > 1 ? 's' : ''}`);
-    return `${parts.join(' and ')} bought back for ${dollars(call.cost)}`;
+    const done = parts.length > 0 ? [`${parts.join(' and ')} bought back for ${dollars(call.cost)}`] : [];
+    if (call.futures > 0) done.push(`${call.futures} future${call.futures > 1 ? 's' : ''} closed`);
+    return done.join(', ');
   }
 
   function renderAccount() {
@@ -135,6 +145,13 @@ async function start() {
     $('account').innerHTML = '<table><tr><th></th>' +
       columns.map((i) => `<th>${['You', 'Sam'][i]}</th>`).join('') + '</tr>' +
       row('Cash', (a) => dollars(a.cash)) +
+      (columns.includes(0) && state.traders[0].setAside > 0
+        ? row('Set aside', (a) => (a === state.traders[0] ? dollars(a.setAside) : '–'))
+        : '') +
+      (columns.includes(0) && state.traders[0].futuresToday !== 0
+        ? row('Futures today', (a) => (a === state.traders[0] ? signed(a.futuresToday) : '–'),
+          (a) => a.futuresToday)
+        : '') +
       row('Shares', (a) => (a.shares < 0 ? `owes ${-a.shares}` : String(a.shares))) +
       row('Average price', (a) => (a.shares !== 0 ? dollars(a.averageCost) : '–')) +
       (state.options.length > 0 && columns.includes(0)
@@ -169,6 +186,7 @@ async function start() {
     late: 'Too close to the last day',
     gone: 'That option is no longer open that day',
     worthless: 'There was nothing to gain that day',
+    reserved: 'That cash was set aside for futures',
   };
 
   function describe(event: TradeEvent) {
@@ -184,6 +202,13 @@ async function start() {
         if (event.type === 'buy' && event.sharesAfter - event.quantity < 0) verb = 'covered';
       }
       return `${asSam() ? 'Sam ' : ''}${verb} ${event.quantity} @ ${dollars(event.price)}`;
+    }
+    if (event.type === 'future') {
+      return `${event.sold ? 'sold' : 'bought'} ${futureName(event.quantity)} @ ${dollars(event.price)}`;
+    }
+    if (event.type === 'closeFuture') {
+      const total = event.applied ? `, ${signed(event.amount)} in all` : '';
+      return `closed ${event.sold ? 'sold' : 'bought'} ${futureName(event.quantity)}${total}`;
     }
     const name = optionName({ quantity: event.quantity, strike: event.strike!, call: event.call! });
     const money = event.applied ? ` ${signed(event.amount)}` : '';
@@ -226,7 +251,8 @@ async function start() {
       list.filter((c) => !hideFuture.checked || c.day <= state.day);
     const calls = known(state.calls);
     const ends = known(state.settlements);
-    $('trades').hidden = state.events.length + calls.length + ends.length === 0;
+    const futureEnds = known(state.futureEnds);
+    $('trades').hidden = state.events.length + calls.length + ends.length + futureEnds.length === 0;
     // In date order; these happen before that day's trades. What is still ahead
     // is worded that way and faded.
     const items = [
@@ -237,6 +263,12 @@ async function start() {
           : `${ahead ? 'will pay' : 'paid out'} ${signed(s.amount)}`;
         const text = `${s.written ? 'sold ' : ''}${optionName(s)} ${what}`;
         return { order: s.day * 3, node: newsItem(s.day, text, ahead ? 'ahead' : '') };
+      }),
+      ...futureEnds.map((f) => {
+        const ahead = f.day > state.day;
+        const text = `${f.sold ? 'sold' : 'bought'} ${futureName(f.quantity)} ` +
+          `${ahead ? 'will end' : 'ended'} ${signed(f.earned)}`;
+        return { order: f.day * 3, node: newsItem(f.day, text, ahead ? 'ahead' : '') };
       }),
       ...calls.map((c) => ({
         order: c.day * 3 + 1,
@@ -255,8 +287,13 @@ async function start() {
     renderTrades();
     renderWorld();
     renderOptions(state, !asSam());
+    renderFutures(state, !asSam());
     $<HTMLButtonElement>('openOptions').disabled = asSam();
-    if (asSam()) showOptions(false);
+    $<HTMLButtonElement>('openFutures').disabled = asSam();
+    if (asSam()) {
+      showOptions(false);
+      showFutures(false);
+    }
     $('undo').disabled = state.events.length === 0;
     $('play').textContent = state.playing ? 'Pause' : 'Play';
     $('back').disabled = state.day === 0;
@@ -330,17 +367,24 @@ async function start() {
     $(panel).hidden = !open;
     $(button).setAttribute('aria-expanded', String(open));
   };
-  // The two panels share one spot, so opening one closes the other.
-  function showWorld(open: boolean) {
-    showPanel('world', 'openWorld', open);
-    if (open) showPanel('options', 'openOptions', false);
+  // The panels share one spot, so opening one closes the others.
+  const panels = { world: 'openWorld', options: 'openOptions', futures: 'openFutures' };
+  function show(panel: keyof typeof panels, open: boolean) {
+    for (const [name, button] of Object.entries(panels)) {
+      if (name === panel) showPanel(name, button, open);
+      else if (open) showPanel(name, button, false);
+    }
   }
+  const showWorld = (open: boolean) => show('world', open);
   function showOptions(open: boolean) {
-    showPanel('options', 'openOptions', open);
-    if (open) showPanel('world', 'openWorld', false);
+    show('options', open);
+  }
+  function showFutures(open: boolean) {
+    show('futures', open);
   }
   $('openWorld').onclick = () => showWorld(Boolean($('world').hidden));
   $('openOptions').onclick = () => showOptions(Boolean($('options').hidden));
+  $('openFutures').onclick = () => showFutures(Boolean($('futures').hidden));
 
   const applySettings = () => {
     const read = (id: string) => Math.max(0, Number($<HTMLInputElement>(id).value) || 0);
@@ -398,6 +442,7 @@ async function start() {
     if (e.key === 'Escape') {
       showWorld(false);
       showOptions(false);
+      showFutures(false);
     }
     const actions: Record<string, () => void> = {
       ' ': () => engine.togglePlay(),

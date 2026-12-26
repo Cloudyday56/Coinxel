@@ -20,7 +20,7 @@ html, body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: #66bfff;
+  background: #fff6e2;
   color: var(--ink);
   font: 16px 'Sniglet', system-ui, sans-serif;
 }
@@ -66,6 +66,7 @@ button.buy:enabled { --fill: #4caf6e; }
 button.sell:enabled { --fill: #ec7070; }
 button.deposit:enabled { --fill: #e8a532; }
 button.teal:enabled { --fill: #50a0aa; }
+button.rose:enabled { --fill: #c96f9f; }
 button.time:enabled { --fill: #6e82c8; }
 button.small { flex: 0 0 36px; }
 button.buy, button.sell { min-width: 0; }
@@ -100,7 +101,7 @@ button small { display: block; font-size: 13px; opacity: 0.9; }
 #plot { position: relative; flex: 1; min-height: 0; margin-top: 8px; }
 #chart { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; }
 
-#loading { position: fixed; top: 45%; width: 100%; text-align: center; font-size: 24px; color: white; }
+#loading { position: fixed; top: 45%; width: 100%; text-align: center; font-size: 24px; color: var(--ink); }
 
 #views { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; padding: 8px 10px 12px; }
 #views button { min-width: 84px; }
@@ -132,6 +133,7 @@ button small { display: block; font-size: 13px; opacity: 0.9; }
 /* The chart's height can be dragged; the 3D world gets the space above it. */
 :root { --dock: 250px; }
 #stage { position: fixed; top: 0; left: 0; right: 0; height: calc(100% - var(--dock) - 14px); }
+body:not(.ready) #canvas { visibility: hidden; }
 #canvas { display: block; width: 100% !important; height: 100% !important; outline: none; }
 #grip { position: absolute; top: 0; left: 50%; width: 120px; height: 14px; transform: translateX(-50%); cursor: ns-resize; touch-action: none; }
 #grip::after { content: ''; display: block; width: 60px; height: 5px; margin: 5px auto; border-radius: 3px; background: #cfc7e0; }
@@ -166,3 +168,11 @@ body.dark {
 #holdingList li { padding: 4px 0 8px; }
 #holdingList .row { margin-top: 4px; }
 #holdingList button { padding: 4px 6px; font-size: 13px; }
+
+/* Futures share the options panel's spot and list style. */
+#futures { position: fixed; top: 84px; left: 316px; width: 270px; max-height: calc(100vh - var(--dock) - 112px); overflow-y: auto; z-index: 2; }
+#futures .row:first-child { margin-top: 0; }
+#futureList { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+#futureList li { padding: 4px 0 8px; }
+#futureList .row { margin-top: 4px; }
+#futureList button { padding: 4px 6px; font-size: 13px; }

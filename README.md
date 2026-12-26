@@ -1,6 +1,6 @@
 # Coinxel
 
-A 3D voxel world for seeing how stock trading works: buy, sell, short and trade options, reshape the price curve, and watch the coins move.
+A 3D voxel world for seeing how stock trading works: buy, sell, short, trade options and futures, reshape the price curve, and watch the coins move.
 
 **[Try it out](https://cloudyday56.github.io/Coinxel/)**
 

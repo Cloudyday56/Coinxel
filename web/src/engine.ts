@@ -4,14 +4,15 @@
 export interface TradeEvent {
   id: number;
   day: number;
-  type: 'buy' | 'sell' | 'deposit' | 'option' | 'close' | 'exercise';
+  type: 'buy' | 'sell' | 'deposit' | 'option' | 'close' | 'exercise' | 'future' | 'closeFuture';
   quantity: number;
   price: number;
   gain: number; // your gain
   otherGain: number; // Sam's gain
-  refusal: '' | 'cash' | 'shares' | 'margin' | 'late' | 'gone' | 'worthless'; // why it could not happen
-  amount: number; // what an option action paid you (negative: you paid)
-  ref: number; // for 'close' and 'exercise': the id of the 'option' event
+  refusal: '' | 'cash' | 'shares' | 'margin' | 'late' | 'gone' | 'worthless' | 'reserved'; // why it could not happen
+  amount: number; // what an option action paid you; for 'closeFuture', what it earned in all
+  ref: number; // for 'close', 'exercise' and 'closeFuture': the id of the event that opened it
+  sold?: boolean; // for futures: sold, so it gains when the price falls
   call?: boolean; // these four are set for anything about an option
   written?: boolean;
   strike?: number;
@@ -26,6 +27,7 @@ export interface MarginCall {
   day: number;
   shares: number;
   options: number;
+  futures: number;
   price: number;
   cost: number;
   gain: number;
@@ -56,6 +58,31 @@ export interface Settlement {
   gain: number;
 }
 
+export interface FutureHolding {
+  id: number;
+  sold: boolean;
+  quantity: number;
+  opened: number;
+  expiry: number; // the day it ends
+  entry: number; // the price when opened
+  earned: number; // paid to you so far (negative: by you)
+}
+
+// Futures that reach their last day.
+export interface FutureEnd {
+  day: number;
+  sold: boolean;
+  quantity: number;
+  earned: number;
+}
+
+export interface FutureQuote {
+  expiry: number;
+  controls: number; // the value of the shares covered
+  deposit: number; // the cash set aside
+  refusal: string;
+}
+
 export interface Quote {
   premium: number;
   expiry: number;
@@ -73,6 +100,8 @@ export interface Account {
   optionValue: number; // options you own minus those you sold
   marginAbove: number; // a price this high forces a buy-back; 0 if none
   marginBelow: number; // or this low
+  setAside: number; // cash held as the futures deposit
+  futuresToday: number; // today's futures payment
 }
 
 export interface State {
@@ -91,6 +120,8 @@ export interface State {
   calls: MarginCall[];
   options: OptionHolding[];
   settlements: Settlement[];
+  futures: FutureHolding[];
+  futureEnds: FutureEnd[];
 }
 
 export interface Engine {
@@ -116,6 +147,9 @@ export interface Engine {
   openOption(call: boolean, written: boolean, strike: number, days: number, quantity: number): boolean;
   closeOption(id: number): boolean;
   exercise(id: number): boolean;
+  quoteFuture(sold: boolean, days: number, quantity: number): FutureQuote | null;
+  openFuture(sold: boolean, days: number, quantity: number): boolean;
+  closeFuture(id: number): boolean;
   load(settings: number[], prices: number[], events: number[]): boolean;
   beginDrag(): void;
   dragPrice(day: number, cents: number, radius: number): void;
@@ -149,6 +183,9 @@ export async function loadEngine(canvas: HTMLCanvasElement): Promise<Engine> {
   canvas.getContext = ((type: string, options?: object) =>
     getContext(type, { ...options, alpha: false })) as typeof canvas.getContext;
   canvas.addEventListener('contextmenu', (e) => e.preventDefault()); // right-drag orbits
+  // A drag that leaves the 3D world still ends there. Without this, letting go
+  // over a panel is missed and the world keeps turning.
+  canvas.addEventListener('pointerdown', (e) => canvas.setPointerCapture(e.pointerId));
 
   const folder = `${import.meta.env.BASE_URL}wasm/`;
   await loadScript(`${folder}coinxel.js`);

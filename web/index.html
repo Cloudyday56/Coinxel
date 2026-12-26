@@ -4,8 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Coinxel</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <!-- The scene's colour from the very first paint, so nothing flashes while loading. -->
+  <style>html, body { background: #fff6e2; }</style>
 </head>
 <body>
+  <script>
+    if (localStorage.getItem('coinxel-scene') === '1') {
+      document.body.classList.add('dark');
+      document.body.style.background = '#442a60';
+    }
+  </script>
   <!-- The 3D world, drawn by C++. -->
   <div id="stage"><canvas id="canvas" tabindex="-1"></canvas></div>
 
@@ -37,11 +46,14 @@
     <div class="row">
       <button id="undo" class="plain">Undo</button>
       <button id="reset" class="plain">Reset</button>
-      <button id="openWorld" class="teal" aria-expanded="false">World</button>
+      <button id="openWorld" class="rose" aria-expanded="false">World</button>
     </div>
-    <div class="row"><button id="openOptions" class="teal" aria-expanded="false">Options</button></div>
+    <div class="row">
+      <button id="openOptions" class="teal" aria-expanded="false">Options</button>
+      <button id="openFutures" class="teal" aria-expanded="false">Futures</button>
+    </div>
     <p id="why" class="why"></p>
-    <p class="legend">1 coin = $25 · 1 crate = 1 share<br>Red frame = a share you owe · slip = option<br>Right-drag to orbit · wheel to zoom<br>1 / 2 / 3 to change view</p>
+    <p class="legend">1 coin = $25 · 1 crate = 1 share<br>Red frame = a share you owe · slip = option<br>Coins at the futures stall = deposit<br>Drag to orbit · wheel to zoom<br>1 / 2 / 3 to change view</p>
   </section>
 
   <section class="card" id="world" hidden>
@@ -78,11 +90,29 @@
     <p id="optionWhy" class="why"></p>
   </section>
 
+  <section class="card" id="futures" hidden>
+    <div class="row choice">
+      <button id="isLong">Buy</button>
+      <button id="isShort">Sell</button>
+    </div>
+    <p id="futureMeaning" class="legend"></p>
+    <label class="field">Ends in
+      <select id="futureDays"><option value="5">5 days</option><option value="10" selected>10 days</option><option value="20">20 days</option></select></label>
+    <label class="field">How many <input id="futureCount" type="number" min="1" max="99" value="10"></label>
+    <p id="futureQuote" class="legend"></p>
+    <div class="row"><button id="futureGo" class="deposit">Buy 10 futures</button></div>
+    <p id="futureWhy" class="why"></p>
+  </section>
+
   <aside id="side">
     <section class="card" id="account"></section>
     <section class="card" id="holdings" hidden>
       <h2>Your options</h2>
       <ul id="holdingList"></ul>
+    </section>
+    <section class="card" id="futureHoldings" hidden>
+      <h2>Your futures</h2>
+      <ul id="futureList"></ul>
     </section>
     <section class="card" id="trades" hidden>
       <h2>Trades</h2>

@@ -28,7 +28,18 @@ struct OpenOption
 struct CloseOption { int option; };   // sell it back, or buy back one you wrote
 struct Exercise { int option; };      // use one you bought, for its payout in cash
 // 'option' is the id of the OpenOption event.
-using Action = std::variant<Buy, Sell, Deposit, OpenOption, CloseOption, Exercise>;
+
+// A future is a deal on the price with no premium: every day the change in price
+// is paid between you and the "exchange". Bought, you gain when the price rises;
+// sold, when it falls. One contract covers one share.
+struct OpenFuture
+{
+    bool sold;
+    int days;           // from the day it is opened to the day it ends
+    int quantity = 1;
+};
+struct CloseFuture { int future; };   // the id of the OpenFuture event
+using Action = std::variant<Buy, Sell, Deposit, OpenOption, CloseOption, Exercise, OpenFuture, CloseFuture>;
 
 struct Event
 {
@@ -38,7 +49,8 @@ struct Event
 };
 
 // Why a trade could not happen.
-enum class Refusal { None, BuyerCash, SellerShares, Margin, TooLate, NotHeld, Worthless };
+enum class Refusal { None, BuyerCash, SellerShares, Margin, TooLate, NotHeld, Worthless,
+                     Reserved };   // the cash is there, but set aside for futures
 
 // What happened to one event when it was replayed.
 struct Outcome
@@ -53,7 +65,8 @@ struct Outcome
     std::int64_t sharesAfter;
     Cents otherCashAfter;
     std::int64_t otherSharesAfter;
-    Cents amount;               // what an option action paid you (negative: you paid)
+    Cents amount;               // what an option action paid you (negative: you paid);
+                                // for CloseFuture, what those contracts earned in all
 };
 
 // An option that is still open.
@@ -65,6 +78,26 @@ struct OptionHolding
     int quantity;
     int opened;        // the day
     Cents paid;        // premium for all of them: paid, or received if written
+};
+
+// Futures contracts that are still open.
+struct FutureHolding
+{
+    int id;
+    bool sold;
+    int quantity;
+    int opened;        // the day
+    int expiry;        // the day they end, after that day's payment
+    Cents entry;       // the price when opened
+    Cents earned;      // paid to you so far (negative: by you)
+};
+
+// Futures reaching their last day.
+struct FutureEnd
+{
+    int day;
+    FutureHolding future;
+    Cents price;
 };
 
 // An option reaching the end of its life. A profitable one is exercised for you.
@@ -88,6 +121,7 @@ struct MarginCall
     Cents cashAfter;       // can be negative: a debt
     int options;           // written options bought back
     Cents cost;            // paid for the shares and the options together
+    int futures = 0;       // contracts closed (their losses were already paid day by day)
 };
 
 // Prices at which a margin call would happen with today's holdings; 0 if none.
@@ -108,6 +142,10 @@ struct Replay
     std::vector<MarginCall> calls;
     std::vector<OptionHolding> options;       // still open after the last day replayed
     std::vector<Settlement> settlements;
+    std::vector<FutureHolding> futures;       // still open after the last day replayed
+    std::vector<FutureEnd> futureEnds;
+    Cents futuresToday = 0;                   // the daily payment on the last day replayed
+    Cents setAside = 0;                       // your cash that is held as the futures deposit
 };
 
 // The starting position of both traders.
@@ -162,6 +200,9 @@ public:
     // Short selling. "Equity" is your cash minus the cost of buying back what you owe.
     static constexpr int kOpenMarginPercent = 50;      // of the value owed, to sell short
     static constexpr int kKeepMarginPercent = 30;      // below this, the lender steps in
+    // Futures. The deposit is part of your cash that cannot be spent on anything else.
+    static constexpr int kFuturesDepositPercent = 10;  // of the value controlled, to open
+    static constexpr int kFuturesKeepPercent = 5;      // cash below this closes them
     // Options. They must expire by the second to last day, so the result can be seen.
     static constexpr int kMaxExpiry = kDays - 2;
     static constexpr int kMaxOptionDays = 20;
@@ -174,7 +215,7 @@ public:
     void paint(int fromDay, Cents fromPrice, int toDay, Cents toPrice);
 
     int add(int day, Action action);   // returns the new event's id
-    bool remove(int id);                // also removes later actions on that option
+    bool remove(int id);                // also removes later actions on that option or future
     bool undo();                       // removes the most recently added event
 
     // Applies every event up to and including 'day', in date order.
@@ -187,8 +228,9 @@ public:
     MarginLines marginLines(const Replay& replay, int day) const;
 
 private:
-    Refusal openOption(Portfolio& you, std::vector<OptionHolding>& options, int id,
-                       const OpenOption& open, int today) const;
+    Refusal openOption(Replay& replay, int id, const OpenOption& open, int today) const;
+    Refusal openFuture(Replay& replay, int id, const OpenFuture& open, int today) const;
+    void payFutures(Replay& replay, int today) const;
 
     std::vector<Cents> prices_;
     std::vector<Event> events_;   // in the order they were added, which makes undo easy

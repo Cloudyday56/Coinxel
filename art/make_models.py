@@ -305,6 +305,30 @@ def option_desk():
     m.export("option_desk")
 
 
+def exchange():
+    """Where futures are settled each day: a counter under a board with a price line.
+    Front faces -Y."""
+    random.seed(14)
+    m = Model()
+    for i in range(6):                                       # counter
+        x = (i - 2.5) * 0.4
+        for level in range(2):
+            m.box((x, 0, 0.2 + level * 0.4), (0.4, 0.8, 0.4), random.choice(("6C5B9E", "7666A8")), bevel=0.035)
+        m.box((x, -0.03, 0.88), (0.4, 0.94, 0.16), "E8B84A", bevel=0.03)
+    for x in (-1.0, 1.0):                                    # board posts
+        for level in range(3):
+            m.box((x, 0.3, 1.11 + level * 0.3), (0.16, 0.16, 0.3), "C9CDD8", bevel=0.02)
+    for i in range(12):                                      # the board
+        for k in range(5):
+            m.box(((i - 5.5) * 0.2, 0.3, 1.85 + k * 0.2), (0.2, 0.12, 0.2), "FFF6E2", bevel=0.012)
+    heights = (1, 2, 2, 3, 2, 1, 1, 2, 3, 4)                 # up, down, up again
+    for i, k in enumerate(heights):
+        rising = i == 0 or k >= heights[i - 1]
+        m.box(((i - 4.5) * 0.2, 0.22, 1.85 + (k - 0.5) * 0.2), (0.2, 0.08, 0.2),
+              "2F9E62" if rising else "D9555C", bevel=0.012)
+    m.export("exchange")
+
+
 def voxel_market():
     market(crates=wooden_crate, name="market_voxel")
 
@@ -386,7 +410,7 @@ def floor_night():
 builders = {"island": island, "market": market, "coin": coin, "crate": crate,
             "coin_voxel": voxel_coin, "crate_voxel": voxel_crate, "market_voxel": voxel_market, "market_night": market_night,
             "floor_board": floor_board, "floor_night": floor_night,
-            "crate_owed": crate_owed, "vault": vault, "option_desk": option_desk,
+            "crate_owed": crate_owed, "vault": vault, "option_desk": option_desk, "exchange": exchange,
             "ticket_call": ticket_call, "ticket_put": ticket_put,
             "ticket_sold_call": ticket_sold_call, "ticket_sold_put": ticket_sold_put}
 wanted = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else list(builders)

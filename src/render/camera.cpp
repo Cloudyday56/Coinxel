@@ -29,8 +29,11 @@ void OrbitCamera::flyTo(const Viewpoint& goal)
 
 void OrbitCamera::update()
 {
-    // Dragging or zooming takes over from a flight.
-    if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT) || GetMouseWheelMove() != 0.0f) flying_ = false;
+    const bool dragging = IsMouseButtonDown(MOUSE_BUTTON_RIGHT)
+                          || (leftOrbits && IsMouseButtonDown(MOUSE_BUTTON_LEFT));
+    const Vector2 moved = dragging ? GetMouseDelta() : Vector2{};
+    // Dragging or zooming takes over from a flight. A click without movement does not.
+    if (moved.x != 0.0f || moved.y != 0.0f || GetMouseWheelMove() != 0.0f) flying_ = false;
     if (flying_)
     {
         // Cover a share of what is left each frame: fast at first, then gentle.
@@ -42,12 +45,8 @@ void OrbitCamera::update()
         camera_.target.y += (goal_.target.y - camera_.target.y) * share;
         camera_.target.z += (goal_.target.z - camera_.target.z) * share;
     }
-    if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT))
-    {
-        const Vector2 mouse = GetMouseDelta();
-        yaw_ -= mouse.x * 0.005f;
-        pitch_ += mouse.y * 0.005f;
-    }
+    yaw_ -= moved.x * 0.005f;
+    pitch_ += moved.y * 0.005f;
     pitch_ = std::clamp(pitch_, 0.1f, 1.4f);   // stay above the platform
     distance_ = std::clamp(distance_ - GetMouseWheelMove() * 2.0f, 12.0f, 50.0f);
     reposition();

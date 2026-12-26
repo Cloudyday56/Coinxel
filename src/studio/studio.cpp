@@ -14,7 +14,7 @@ constexpr float kSecondsPerDay = 0.6f;
 
 // Looking across the island from behind each trader, or down on both.
 constexpr render::Viewpoint kViews[] = {
-    { 0.79f, 0.66f, 22.0f, { 0.3f, 0.3f, 0.3f } },     // overview
+    { 0.79f, 0.85f, 23.0f, { 0.3f, 0.3f, 0.3f } },     // overview, high enough to see past the market
     { -0.79f, 0.64f, 20.0f, { -2.2f, 0.3f, 2.2f } },   // you
     { 2.36f, 0.64f, 20.0f, { 2.2f, 0.3f, -2.2f } },    // Sam
 };
@@ -42,6 +42,51 @@ std::vector<render::Ticket> ticketsOf(const std::vector<sim::OptionHolding>& opt
 std::string describe(int quantity, bool call, sim::Cents strike)
 {
     return std::to_string(quantity) + " x " + sim::formatDollars(strike) + (call ? " call" : " put");
+}
+
+std::string signedDollars(sim::Cents amount)
+{
+    return (amount > 0 ? "+" : "") + sim::formatDollars(amount);
+}
+
+std::string futuresName(int quantity)
+{
+    return std::to_string(quantity) + (quantity > 1 ? " futures" : " future");
+}
+
+render::Holdings yours(const sim::Replay& replay)
+{
+    return { replay.portfolio.cash(), replay.portfolio.shares(), ticketsOf(replay.options), replay.setAside };
+}
+
+// Plays opening or closing futures: only the deposit moves.
+void animateFutures(Studio& s, const sim::Outcome& o)
+{
+    const sim::Replay now = s.timeline.replay(o.event.day);
+    const auto* open = std::get_if<sim::OpenFuture>(&o.event.action);
+    const bool opening = open != nullptr;
+    if (!opening)
+    {
+        const int id = std::get<sim::CloseFuture>(o.event.action).future;
+        for (const sim::Outcome& other : now.outcomes)
+        {
+            if (other.event.id == id) open = std::get_if<sim::OpenFuture>(&other.event.action);
+        }
+    }
+    if (!open) return;
+    const sim::Cents deposit = (o.price * open->quantity * sim::Timeline::kFuturesDepositPercent + 99) / 100;
+    const std::string message = opening
+        ? (open->sold ? "Sold " : "Bought ") + futuresName(open->quantity)
+        : "Closed " + futuresName(open->quantity) + " " + signedDollars(o.amount);
+    s.scene.onFutures({ 0, opening ? deposit : -deposit, message, yours(now) });
+}
+
+// Plays the day's payment between you and the exchange.
+void animatePayment(Studio& s)
+{
+    const sim::Replay replay = s.timeline.replay(s.day);
+    if (replay.futuresToday == 0) return;
+    s.scene.onFutures({ replay.futuresToday, 0, signedDollars(replay.futuresToday) + " today", yours(replay), true });
 }
 
 // Plays one of your option actions.
@@ -88,24 +133,40 @@ void animate(Studio& s, const sim::Outcome& o)
         s.scene.onDeposit(deposit->toOther ? Scene::kSam : Scene::kYou, deposit->amount,
                           deposit->toOther ? sam.cash : you.cash);
     }
+    else if (std::holds_alternative<sim::OpenFuture>(o.event.action)
+             || std::holds_alternative<sim::CloseFuture>(o.event.action))
+    {
+        animateFutures(s, o);
+    }
     else
     {
         animateOption(s, o);
     }
 }
 
-// True when something happens by itself today: options running out, or a margin call.
+// True when something happens by itself today: options or futures running out, or a margin call.
 bool newsToday(const Studio& s)
 {
     const sim::Replay replay = s.timeline.replay(s.day);
     const auto today = [&](const auto& item) { return item.day == s.day; };
-    return std::ranges::any_of(replay.calls, today) || std::ranges::any_of(replay.settlements, today);
+    return std::ranges::any_of(replay.calls, today) || std::ranges::any_of(replay.settlements, today)
+           || std::ranges::any_of(replay.futureEnds, today);
 }
 
 void animateNews(Studio& s)
 {
     const sim::Replay replay = s.timeline.replay(s.day);
     const std::vector<render::Ticket> held = ticketsOf(replay.options);
+    const sim::Cents aside = replay.setAside;
+    const sim::Cents asideBefore = s.day > 0 ? s.timeline.replay(s.day - 1).setAside : 0;
+    for (const sim::FutureEnd& end : replay.futureEnds)
+    {
+        if (end.day != s.day) continue;
+        const std::string message = futuresName(end.future.quantity) + " ended " + signedDollars(end.future.earned);
+        const sim::Cents deposit =
+            (end.price * end.future.quantity * sim::Timeline::kFuturesDepositPercent + 99) / 100;
+        s.scene.onFutures({ 0, -deposit, message, yours(replay) });
+    }
     for (const sim::Settlement& end : replay.settlements)
     {
         if (end.day != s.day) continue;
@@ -114,7 +175,7 @@ void animateNews(Studio& s)
         message += end.amount == 0 ? " expired worthless" : o.written ? " was exercised" : " paid out";
         const std::vector<render::Ticket> gone(static_cast<std::size_t>(o.quantity),
                                                { o.terms.call, o.written });
-        s.scene.onOption({ gone, false, end.amount, message, { end.cashAfter, 0, held } });
+        s.scene.onOption({ gone, false, end.amount, message, { end.cashAfter, 0, held, aside } });
     }
     for (const sim::MarginCall& call : replay.calls)
     {
@@ -131,7 +192,8 @@ void animateNews(Studio& s)
             }
         }
         s.scene.onForcedCover({ render::ExchangeScene::kYou, (int)call.shares, call.shares * call.price,
-                                call.gain, { call.cashAfter, 0, held }, lost, optionCost });
+                                call.gain, { call.cashAfter, 0, held, aside }, lost, optionCost, call.futures,
+                                call.futures > 0 ? asideBefore : 0 });
     }
 }
 
@@ -153,6 +215,7 @@ void changed(Studio& s)
 
 Studio::Studio()
 {
+    camera.leftOrbits = true;   // the page's controls are outside the 3D window
     camera.frame(kViews[0].target.y, kViews[0].distance);
     camera.flyTo(kViews[0]);
 }
@@ -171,7 +234,8 @@ void goTo(Studio& s, int day, bool mayAnimate)
         animateNews(s);   // jumping straight to such a day still shows it
         return;
     }
-    animateNews(s);       // happens before the day's trades
+    animatePayment(s);    // these happen before the day's trades
+    animateNews(s);
     for (const sim::Outcome& o : s.timeline.replay(day).outcomes)
     {
         if (o.event.day == day) animate(s, o);
@@ -350,7 +414,7 @@ void drawWorld(Studio& s)
 {
     const sim::Replay replay = s.timeline.replay(s.day);
     const render::Holdings traders[2] = {
-        { replay.portfolio.cash(), replay.portfolio.shares(), ticketsOf(replay.options) },
+        yours(replay),
         { replay.other.cash(), replay.other.shares() },
     };
     const sim::Cents price = s.timeline.price(s.day);

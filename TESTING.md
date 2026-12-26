@@ -118,3 +118,46 @@ In these suites, change the price only **5 or more days** after you bought, so t
 | 1 | Fresh start. **Options** | $2.52 for a 10-day call at $100 |
 | 2 | Expires in 20 days | $3.57: more time costs more |
 | 3 | Back to 10 days. **World**: price jumpiness 4, then **Options** | $5.04: a jumpier share costs more |
+
+## Futures: how they work here
+
+- One future covers 1 share. **Buy** gains when the price rises, **Sell** when it falls. Opening costs nothing.
+- Each day, the change in price is added to or taken from your cash.
+- 10% of the value you control is **set aside**: still your cash, but you cannot spend it.
+- If your cash falls below 5% of that value, every future is closed (a margin call).
+- **Close** any day, or it ends by itself on its last day. There is nothing to exercise.
+
+## 13. Buying a future
+
+| # | Do | Expect |
+|---|----|--------|
+| 1 | Fresh start. **Futures**, How many 10 | "Controls $1,000.00 · sets aside $100.00 · ends Jan 18" |
+| 2 | **Buy 10 futures** | Cash stays $1,000, set aside $100, coins stacked at the futures stall |
+| 3 | Close the panel. **→** 5 times, **↑** 5 times | Price $110. Cash $1,100, futures today +$20, set aside $110 |
+| 4 | **Day ›** | Price $108. Cash $1,080, futures today −$20 |
+| 5 | **Close** under Your futures | Cash stays $1,080, "+$80.00 in all" in Trades, the stacks at the futures stall are gone |
+
+## 14. Selling a future, and the last day
+
+| # | Do | Expect |
+|---|----|--------|
+| 1 | Fresh start. **Futures**: **Sell**, How many 10, Ends in 5 days, **Sell 10 futures** | Margin call at $190.48 |
+| 2 | Close the panel. **→** 5 times, **↓** 5 times | Price $90. Cash $1,100, and the future is gone by itself: "ended +$100.00" |
+
+## 15. The deposit cannot be spent
+
+| # | Do | Expect |
+|---|----|--------|
+| 1 | Fresh start. **Futures**: **Buy**, How many 99, **Buy 99 futures** | Set aside $990, margin call under $94.63 |
+| 2 | How many 2 | Grey: "Not enough cash to set aside for that many" |
+| 3 | Close the panel | **Buy** 1 share is grey: "$990.00 of your cash is set aside for futures" |
+
+## 16. A futures margin call
+
+Continue from suite 15.
+
+| # | Do | Expect |
+|---|----|--------|
+| 1 | **→** 5 times, **↓** 4 times | Cash $366.40, "Jan 8 · margin call: 99 futures closed" |
+| 2 | **←** 5 times, then **Play** | Coins leave your pile each day. On Jan 8: red flash |
+| 3 | **Reset**, **World → Flat**, buy 99 futures again. **Draw**: click a later day far below $90 | Cash goes negative: a debt, from a deposit of $990 |

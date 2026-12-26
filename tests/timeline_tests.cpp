@@ -394,6 +394,9 @@ using sim::CloseOption;
 using sim::Exercise;
 using sim::OpenOption;
 using sim::Refusal;
+using sim::CloseFuture;
+using sim::OpenFuture;
+using sim::Replay;
 
 // A $100 strike, 10 days, buying by default.
 static OpenOption callOf(int quantity, bool written = false) { return { true, written, 10'000, 10, quantity }; }
@@ -525,4 +528,129 @@ TEST_CASE("a restored world links options to their later actions")
 
     REQUIRE_FALSE(t.restore({}, prices, { { 1, sim::Buy{ 1 } }, { 3, CloseOption{ 0 } } }));   // not an option
     REQUIRE_FALSE(t.restore({}, prices, { { 3, CloseOption{ 0 } } }));
+}
+
+// --- Futures. flatWorld() is $100 every day, with $1,000 cash. ---
+
+TEST_CASE("a bought future pays each day's price change")
+{
+    Timeline t = flatWorld();
+    t.add(0, OpenFuture{ false, 10, 10 });
+    REQUIRE(t.replay(0).portfolio.cash() == 100'000);   // opening costs nothing
+    REQUIRE(t.replay(0).setAside == 10'000);            // 10% of $1,000 controlled
+
+    t.paint(1, 10'300, 1, 10'300);
+    t.paint(2, 9'500, 2, 9'500);
+    REQUIRE(t.replay(1).portfolio.cash() == 103'000);
+    REQUIRE(t.replay(1).futuresToday == 3'000);
+    REQUIRE(t.replay(2).portfolio.cash() == 95'000);
+    REQUIRE(t.replay(2).futuresToday == -8'000);
+    REQUIRE(t.replay(2).portfolio.realized() == -5'000);
+    REQUIRE(t.replay(2).portfolio.totalProfit(9'500) == -5'000);
+}
+
+TEST_CASE("a sold future gains when the price falls, and can be closed")
+{
+    Timeline t = flatWorld();
+    const int id = t.add(0, OpenFuture{ true, 10, 5 });
+    t.paint(1, 9'000, 9, 9'000);
+    t.add(2, CloseFuture{ id });
+
+    const Replay closed = t.replay(2);
+    REQUIRE(closed.portfolio.cash() == 105'000);
+    REQUIRE(closed.futures.empty());
+    REQUIRE(closed.outcomes.back().amount == 5'000);
+    REQUIRE(closed.setAside == 0);
+    t.paint(3, 20'000, 9, 20'000);   // no longer matters
+    REQUIRE(t.replay(9).portfolio.cash() == 105'000);
+}
+
+TEST_CASE("a future ends by itself on its last day")
+{
+    Timeline t = flatWorld();
+    const int id = t.add(0, OpenFuture{ false, 5, 2 });
+    t.paint(5, 11'000, 9, 11'000);
+
+    REQUIRE(t.replay(4).futures.size() == 1);
+    const Replay ended = t.replay(5);
+    REQUIRE(ended.futures.empty());
+    REQUIRE(ended.futureEnds.size() == 1);
+    REQUIRE(ended.futureEnds[0].future.earned == 2'000);
+    REQUIRE(ended.portfolio.cash() == 102'000);
+
+    t.add(6, CloseFuture{ id });
+    REQUIRE(t.replay(6).outcomes.back().refusal == Refusal::NotHeld);
+}
+
+TEST_CASE("a future needs a tenth of its value in cash")
+{
+    Timeline t = flatWorld();
+    t.add(0, OpenFuture{ false, 10, 99 });   // $990 of deposits: just fits
+    REQUIRE(t.replay(0).outcomes.back().applied);
+    t.add(0, OpenFuture{ false, 10, 2 });    // $1,010 would not
+    REQUIRE(t.replay(0).outcomes.back().refusal == Refusal::Margin);
+}
+
+TEST_CASE("the futures deposit cannot be spent")
+{
+    Timeline t = flatWorld();
+    t.add(0, OpenFuture{ false, 10, 20 });   // $200 set aside
+    t.add(0, Buy{ 9 });                      // $900 of the $800 free
+    REQUIRE(t.replay(0).outcomes.back().refusal == Refusal::Reserved);
+    t.add(0, Buy{ 8 });
+    REQUIRE(t.replay(0).outcomes.back().applied);
+    t.add(0, OpenOption{ true, false, 10'000, 10, 1 });
+    REQUIRE(t.replay(0).outcomes.back().refusal == Refusal::Reserved);
+}
+
+TEST_CASE("cash under the futures minimum closes every contract")
+{
+    Timeline t = flatWorld();
+    t.add(0, OpenFuture{ false, 20, 50 });   // $5,000 controlled with $1,000
+    const Replay start = t.replay(0);
+    const Cents line = t.marginLines(start, 0).below;
+    REQUIRE(line > 8'000);
+    REQUIRE(line < 8'500);
+    REQUIRE(t.marginLines(start, 0).above == 0);
+
+    t.paint(1, line + 1, 1, line + 1);
+    REQUIRE(t.replay(1).calls.empty());
+    t.paint(2, line, 2, line);
+    const Replay called = t.replay(2);
+    REQUIRE(called.calls.size() == 1);
+    REQUIRE(called.calls[0].futures == 50);
+    REQUIRE(called.calls[0].cost == 0);        // the losses were paid day by day
+    REQUIRE(called.futures.empty());
+}
+
+TEST_CASE("a price jump against a future can leave a debt")
+{
+    Timeline t = flatWorld();
+    t.add(0, OpenFuture{ false, 20, 50 });
+    t.paint(1, 7'000, 1, 7'000);             // $30 down on 50 contracts
+    REQUIRE(t.replay(1).portfolio.cash() == -50'000);
+    REQUIRE(t.replay(1).calls.size() == 1);
+}
+
+TEST_CASE("futures cannot start on the last day, and are removed with their actions")
+{
+    Timeline t = flatWorld();
+    t.add(Timeline::kDays - 1, OpenFuture{ false, 5, 1 });
+    REQUIRE(t.replay(Timeline::kDays - 1).outcomes.back().refusal == Refusal::TooLate);
+
+    const int id = t.add(0, OpenFuture{ false, 5, 1 });
+    t.add(1, CloseFuture{ id });
+    REQUIRE(t.remove(id));
+    REQUIRE(t.replay(Timeline::kDays - 1).outcomes.size() == 1);
+}
+
+TEST_CASE("a restored world links futures to their closing")
+{
+    Timeline t = flatWorld();
+    std::vector<Cents> prices(Timeline::kDays, 10'000);
+    REQUIRE(t.restore({}, prices, { { 0, OpenFuture{ true, 5, 3 } }, { 2, CloseFuture{ 0 } } }));
+    REQUIRE(t.replay(2).futures.empty());
+    REQUIRE(t.replay(2).outcomes.back().applied);
+    REQUIRE_FALSE(t.restore({}, prices, { { 0, Buy{ 1 } }, { 2, CloseFuture{ 0 } } }));
+    REQUIRE_FALSE(t.restore({}, prices, { { 0, OpenFuture{ true, 50, 3 } } }));
 }

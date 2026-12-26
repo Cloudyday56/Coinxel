@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<rect width="64" height="64" rx="14" fill="#442a60"/>
+<rect x="17.25" y="9.25" width="9.50" height="9.50" rx="2" fill="#b9761a"/>
+<rect x="27.25" y="9.25" width="9.50" height="9.50" rx="2" fill="#b9761a"/>
+<rect x="37.25" y="9.25" width="9.50" height="9.50" rx="2" fill="#b9761a"/>
+<rect x="7.25" y="19.25" width="9.50" height="9.50" rx="2" fill="#b9761a"/>
+<rect x="17.25" y="19.25" width="9.50" height="9.50" rx="2" fill="#b9761a"/>
+<rect x="7.25" y="29.25" width="9.50" height="9.50" rx="2" fill="#b9761a"/>
+<rect x="17.25" y="29.25" width="9.50" height="9.50" rx="2" fill="#b9761a"/>
+<rect x="7.25" y="39.25" width="9.50" height="9.50" rx="2" fill="#b9761a"/>
+<rect x="17.25" y="39.25" width="9.50" height="9.50" rx="2" fill="#b9761a"/>
+<rect x="17.25" y="49.25" width="9.50" height="9.50" rx="2" fill="#b9761a"/>
+<rect x="27.25" y="49.25" width="9.50" height="9.50" rx="2" fill="#b9761a"/>
+<rect x="17.25" y="6.25" width="9.50" height="9.50" rx="2" fill="#ffcb3d"/>
+<rect x="27.25" y="6.25" width="9.50" height="9.50" rx="2" fill="#ffcb3d"/>
+<rect x="37.25" y="6.25" width="9.50" height="9.50" rx="2" fill="#ffcb3d"/>
+<rect x="7.25" y="16.25" width="9.50" height="9.50" rx="2" fill="#ffcb3d"/>
+<rect x="17.25" y="16.25" width="9.50" height="9.50" rx="2" fill="#ffcb3d"/>
+<rect x="7.25" y="26.25" width="9.50" height="9.50" rx="2" fill="#ffcb3d"/>
+<rect x="17.25" y="26.25" width="9.50" height="9.50" rx="2" fill="#ffcb3d"/>
+<rect x="7.25" y="36.25" width="9.50" height="9.50" rx="2" fill="#ffcb3d"/>
+<rect x="17.25" y="36.25" width="9.50" height="9.50" rx="2" fill="#ffcb3d"/>
+<rect x="17.25" y="46.25" width="9.50" height="9.50" rx="2" fill="#ffcb3d"/>
+<rect x="27.25" y="46.25" width="9.50" height="9.50" rx="2" fill="#ffcb3d"/>
+<rect x="32.75" y="31.75" width="12.50" height="12.50" rx="3.5" fill="#442a60"/>
+<rect x="48.75" y="31.75" width="12.50" height="12.50" rx="3.5" fill="#442a60"/>
+<rect x="40.75" y="39.75" width="12.50" height="12.50" rx="3.5" fill="#442a60"/>
+<rect x="32.75" y="47.75" width="12.50" height="12.50" rx="3.5" fill="#442a60"/>
+<rect x="48.75" y="47.75" width="12.50" height="12.50" rx="3.5" fill="#442a60"/>
+<rect x="32.75" y="34.75" width="12.50" height="12.50" rx="3.5" fill="#442a60"/>
+<rect x="48.75" y="34.75" width="12.50" height="12.50" rx="3.5" fill="#442a60"/>
+<rect x="40.75" y="42.75" width="12.50" height="12.50" rx="3.5" fill="#442a60"/>
+<rect x="32.75" y="50.75" width="12.50" height="12.50" rx="3.5" fill="#442a60"/>
+<rect x="48.75" y="50.75" width="12.50" height="12.50" rx="3.5" fill="#442a60"/>
+<rect x="34.30" y="36.30" width="9.40" height="9.40" rx="2" fill="#c9a86a"/>
+<rect x="50.30" y="36.30" width="9.40" height="9.40" rx="2" fill="#c9a86a"/>
+<rect x="42.30" y="44.30" width="9.40" height="9.40" rx="2" fill="#c9a86a"/>
+<rect x="34.30" y="52.30" width="9.40" height="9.40" rx="2" fill="#c9a86a"/>
+<rect x="50.30" y="52.30" width="9.40" height="9.40" rx="2" fill="#c9a86a"/>
+<rect x="34.30" y="33.30" width="9.40" height="9.40" rx="2" fill="#fff4cf"/>
+<rect x="50.30" y="33.30" width="9.40" height="9.40" rx="2" fill="#fff4cf"/>
+<rect x="42.30" y="41.30" width="9.40" height="9.40" rx="2" fill="#fff4cf"/>
+<rect x="34.30" y="49.30" width="9.40" height="9.40" rx="2" fill="#fff4cf"/>
+<rect x="50.30" y="49.30" width="9.40" height="9.40" rx="2" fill="#fff4cf"/>
+</svg>

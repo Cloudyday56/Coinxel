@@ -1,11 +1,13 @@
 // The price curve. Dragging the line reshapes it; dragging elsewhere moves through time.
 import type { Engine, State } from './engine';
 import { dollars, short, signed } from './format';
+import { futureName } from './futures';
 import { optionName } from './options';
 
 const PAD = { left: 70, right: 12, top: 16, bottom: 26 };
 const GRAB_DISTANCE = 14; // pixels from the line that count as grabbing it
 const DRAG_START = 4; // pixels of movement before a press becomes a reshape
+const FUTURE = '#8e63d9'; // futures lines and dots
 const TOP_PRICE = 100_000_000; // $1,000,000, the same limit as the C++
 
 type Gesture =
@@ -64,8 +66,10 @@ export class Chart {
     return this.samsSide ? [] : [me.marginAbove, me.marginBelow].filter((price) => price > 0);
   }
 
-  private strikes(state: State) {
-    return this.samsSide ? [] : state.options.map((option) => option.strike);
+  // Prices your open options and futures are measured from.
+  private levels(state: State) {
+    if (this.samsSide) return [];
+    return [...state.options.map((option) => option.strike), ...state.futures.map((future) => future.entry)];
   }
 
   private lastShown(state: State) {
@@ -222,10 +226,10 @@ export class Chart {
       const shown = state.prices.slice(0, last + 1);
       const low = Math.min(...shown);
       let high = Math.max(...shown);
-      // Make room for margin lines and strikes, unless one is so far away it
+      // Make room for margin lines, strikes and entries, unless one is so far away it
       // would flatten the curve.
       let bottom = low;
-      for (const level of [...this.marginLines(state), ...this.strikes(state)]) {
+      for (const level of [...this.marginLines(state), ...this.levels(state)]) {
         if (level > high && level <= high * 3) high = level;
         if (level < bottom && level >= low / 3) bottom = level;
       }
@@ -294,6 +298,22 @@ export class Chart {
       }
     }
 
+    // Each open future: the price it started at, from then to the day it ends.
+    if (!this.samsSide) {
+      for (const future of state.futures) {
+        const y = this.y(future.entry);
+        const from = this.x(future.opened);
+        const to = this.x(future.expiry);
+        ctx.setLineDash([12, 4, 2, 4]);
+        this.line(ctx, from, y, to, y, FUTURE, 2);
+        ctx.setLineDash([]);
+        this.line(ctx, to, y - 9, to, y + 9, FUTURE, 3);
+        ctx.fillStyle = FUTURE;
+        const text = `${future.sold ? 'sold' : 'bought'} ${futureName(future.quantity)}`;
+        ctx.fillText(text, from + 6, y + 10 + stack(from, y));
+      }
+    }
+
     for (let day = 1; day <= last; day++) {
       const up = state.prices[day] >= state.prices[day - 1];
       ctx.globalAlpha = day > state.day ? 0.35 : 1; // the future is faded
@@ -311,6 +331,8 @@ export class Chart {
         this.dot(ctx, x, height - PAD.bottom + 8, 6, '#ffcb00');
       } else if (!event.applied) {
         this.dot(ctx, x, y, 6, '#9a9a9a');
+      } else if (event.type === 'future' || event.type === 'closeFuture') {
+        if (!this.samsSide) this.dot(ctx, x, y, 5, FUTURE);
       } else if (event.type !== 'buy' && event.type !== 'sell') {
         if (!this.samsSide) this.dot(ctx, x, y, 5, event.call ? '#2f9e62' : '#d9555c');
       } else {
@@ -340,6 +362,24 @@ export class Chart {
         ctx.lineTo(ex - 7, ey);
         ctx.fill();
         const text = end.amount !== 0 ? signed(end.amount) : end.day > state.day ? 'expires' : 'expired';
+        ctx.fillText(text, ex + 10, ey + 12 + stack(ex, ey));
+      }
+    }
+
+    // Where futures ran out, and what they earned in all.
+    if (!this.samsSide) {
+      for (const end of state.futureEnds) {
+        if (end.day > last) continue;
+        const ex = this.x(end.day);
+        const ey = this.y(state.prices[end.day]);
+        ctx.fillStyle = FUTURE;
+        ctx.beginPath();
+        ctx.moveTo(ex, ey - 7);
+        ctx.lineTo(ex + 7, ey);
+        ctx.lineTo(ex, ey + 7);
+        ctx.lineTo(ex - 7, ey);
+        ctx.fill();
+        const text = end.day > state.day ? 'ends' : signed(end.earned);
         ctx.fillText(text, ex + 10, ey + 12 + stack(ex, ey));
       }
     }

@@ -22,6 +22,7 @@ struct Holdings
     sim::Cents cash;
     std::int64_t shares;   // negative: shares owed to the lender
     std::vector<Ticket> tickets = {};   // one for each option (only you have any)
+    sim::Cents aside = 0;   // part of the cash, held at the exchange for futures
 };
 
 // Two traders with a market between them. It only shows what happened;
@@ -66,6 +67,8 @@ public:
         Holdings after;
         std::vector<Ticket> boughtBack = {};   // written options closed by force
         sim::Cents optionTotal = 0;            // and what that cost
+        int futures = 0;                       // futures contracts closed
+        sim::Cents released = 0;               // deposit that goes back to your pile
     };
 
     // Something happening to some of your options.
@@ -79,6 +82,18 @@ public:
     };
 
     void onOption(const OptionNews& news);
+
+    // Something happening with your futures.
+    struct FuturesNews
+    {
+        sim::Cents money;       // paid to you by the exchange, or by you when negative
+        sim::Cents aside;       // moved from your pile into the deposit, or back when negative
+        std::string message;
+        Holdings after;
+        bool daily = false;     // the daily payment: its message replaces yesterday's
+    };
+
+    void onFutures(const FuturesNews& news);
 
     void onForcedCover(const ForcedCover& call);
     void onDeposit(int trader, sim::Cents amount, sim::Cents cashAfter);
@@ -115,6 +130,7 @@ private:
         Color color;
         sim::Cents added = 0;   // above zero for "money added" messages
         float age = 0.0f;
+        bool daily = false;     // a daily futures payment
     };
 
     int incoming(Item item, int trader) const;
@@ -129,6 +145,7 @@ private:
     Model owed_{};             // outline of a borrowed share
     Model vault_{};            // where the lender keeps shares
     Model desk_{};             // where options come from
+    Model exchange_{};         // where futures are settled
     Model tickets_[4]{};       // call, put, sold call, sold put
     std::vector<Flight> flights_;
     std::vector<Popup> popups_;

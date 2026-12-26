@@ -10,7 +10,7 @@ interface Saved {
   e: number[];
 }
 
-const KINDS = { buy: 0, sell: 1, deposit: 2, option: 3, close: 4, exercise: 5 } as const;
+const KINDS = { buy: 0, sell: 1, deposit: 2, option: 3, close: 4, exercise: 5, future: 6, closeFuture: 7 } as const;
 const PREFIX = '#world=';
 
 export function shareLink(state: State): string {
@@ -19,7 +19,9 @@ export function shareLink(state: State): string {
     s: [state.yourCash, state.samCash, state.samShares, state.jumpiness],
     p: state.prices,
     e: state.events.flatMap((e) => {
-      const flags = e.type === 'option' ? (e.call ? 1 : 0) + (e.written ? 2 : 0) : e.toSam ? 1 : 0;
+      const flags = e.type === 'option' ? (e.call ? 1 : 0) + (e.written ? 2 : 0)
+        : e.type === 'future' ? (e.sold ? 1 : 0)
+        : e.toSam ? 1 : 0;
       const at = e.ref ? state.events.findIndex((other) => other.id === e.ref) : 0;
       return [e.day, KINDS[e.type], e.quantity, flags, e.strike ?? 0, e.days ?? 0, at];
     }),
