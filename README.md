@@ -4,7 +4,7 @@ A 3D voxel world for seeing how stock trading works: buy, sell, short, trade opt
 
 **[Try it out](https://cloudyday56.github.io/Coinxel/)**
 
-<img width="1552" height="1012" alt="image" src="https://github.com/user-attachments/assets/1370c475-2a6d-4ecb-a247-d6a3202beb5d" />
+<img width="2556" height="1318" alt="image" src="https://github.com/user-attachments/assets/77a537b2-e8a0-42c5-af8d-3118b4ab883c" />
 
 Built with C++ and raylib, with a TypeScript interface.
 
