@@ -283,18 +283,24 @@ def ticket_sold_put():
     ticket("ticket_sold_put", "D9555C", False, True)
 
 
-def option_desk():
+WOOD = ("B9774A", "AD6C41", "C48254")   # the market stall's timber
+CREAM = "F2D9A6"                         # and its counter top
+DUSK = ("5A4A78", "524370", "635284")    # the same two for the night stall
+LAVENDER = "CFC6E8"
+
+
+def option_desk(wood=WOOD, top=CREAM, name="option_desk"):
     """Where options are bought and sold. Front faces -Y."""
     random.seed(13)
     m = Model()
     for i in range(6):                                       # counter
         x = (i - 2.5) * 0.4
         for level in range(2):
-            m.box((x, 0, 0.2 + level * 0.4), (0.4, 0.8, 0.4), random.choice(("3F7F93", "468CA0")), bevel=0.035)
-        m.box((x, -0.03, 0.88), (0.4, 0.94, 0.16), "F2D9A6", bevel=0.03)
+            m.box((x, 0, 0.2 + level * 0.4), (0.4, 0.8, 0.4), random.choice(wood), bevel=0.035)
+        m.box((x, -0.03, 0.88), (0.4, 0.94, 0.16), top, bevel=0.03)
     for x in (-1.0, 1.0):                                    # sign posts
         for level in range(3):
-            m.box((x, 0.3, 1.11 + level * 0.3), (0.16, 0.16, 0.3), "E8B84A", bevel=0.02)
+            m.box((x, 0.3, 1.11 + level * 0.3), (0.16, 0.16, 0.3), random.choice(wood), bevel=0.02)
     for i in range(11):                                      # the sign
         for k in range(3):
             m.box(((i - 5) * 0.22, 0.3, 1.9 + k * 0.22), (0.22, 0.12, 0.22), "2E2A4A", bevel=0.015)
@@ -302,10 +308,10 @@ def option_desk():
         for dx, dz in ((0, 1), (-1, 0), (1, 0), (0, 0), (0, -1)):
             height = dz if up else -dz
             m.box((x + dx * 0.13, 0.22, 2.12 + height * 0.13), (0.13, 0.08, 0.13), color, bevel=0.01)
-    m.export("option_desk")
+    m.export(name)
 
 
-def exchange():
+def exchange(wood=WOOD, top=CREAM, name="exchange"):
     """Where futures are settled each day: a counter under a board with a price line.
     Front faces -Y."""
     random.seed(14)
@@ -313,11 +319,11 @@ def exchange():
     for i in range(6):                                       # counter
         x = (i - 2.5) * 0.4
         for level in range(2):
-            m.box((x, 0, 0.2 + level * 0.4), (0.4, 0.8, 0.4), random.choice(("6C5B9E", "7666A8")), bevel=0.035)
-        m.box((x, -0.03, 0.88), (0.4, 0.94, 0.16), "E8B84A", bevel=0.03)
+            m.box((x, 0, 0.2 + level * 0.4), (0.4, 0.8, 0.4), random.choice(wood), bevel=0.035)
+        m.box((x, -0.03, 0.88), (0.4, 0.94, 0.16), top, bevel=0.03)
     for x in (-1.0, 1.0):                                    # board posts
         for level in range(3):
-            m.box((x, 0.3, 1.11 + level * 0.3), (0.16, 0.16, 0.3), "C9CDD8", bevel=0.02)
+            m.box((x, 0.3, 1.11 + level * 0.3), (0.16, 0.16, 0.3), random.choice(wood), bevel=0.02)
     for i in range(12):                                      # the board
         for k in range(5):
             m.box(((i - 5.5) * 0.2, 0.3, 1.85 + k * 0.2), (0.2, 0.12, 0.2), "FFF6E2", bevel=0.012)
@@ -326,7 +332,15 @@ def exchange():
         rising = i == 0 or k >= heights[i - 1]
         m.box(((i - 4.5) * 0.2, 0.22, 1.85 + (k - 0.5) * 0.2), (0.2, 0.08, 0.2),
               "2F9E62" if rising else "D9555C", bevel=0.012)
-    m.export("exchange")
+    m.export(name)
+
+
+def option_desk_night():
+    option_desk(DUSK, LAVENDER, "option_desk_night")
+
+
+def exchange_night():
+    exchange(DUSK, LAVENDER, "exchange_night")
 
 
 def voxel_market():
@@ -383,8 +397,8 @@ def bollard(m, x, y, glow):
 
 def market_night():
     """The same stall after dark: dusky timber and a violet and lavender awning."""
-    market(crates=wooden_crate, name="market_night", wood=("5A4A78", "524370", "635284"),
-           counter_top="CFC6E8", stripes=("7E57C2", "E4DBF7"))
+    market(crates=wooden_crate, name="market_night", wood=DUSK,
+           counter_top=LAVENDER, stripes=("7E57C2", "E4DBF7"))
 
 
 def floor_night():
@@ -411,6 +425,7 @@ builders = {"island": island, "market": market, "coin": coin, "crate": crate,
             "coin_voxel": voxel_coin, "crate_voxel": voxel_crate, "market_voxel": voxel_market, "market_night": market_night,
             "floor_board": floor_board, "floor_night": floor_night,
             "crate_owed": crate_owed, "vault": vault, "option_desk": option_desk, "exchange": exchange,
+            "option_desk_night": option_desk_night, "exchange_night": exchange_night,
             "ticket_call": ticket_call, "ticket_put": ticket_put,
             "ticket_sold_call": ticket_sold_call, "ticket_sold_put": ticket_sold_put}
 wanted = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else list(builders)

@@ -31,6 +31,7 @@ constexpr Vector3 kExchange = { 6.0f, 0.0f, 2.8f };
 constexpr Vector3 kExchangeTop = { 6.0f, 1.3f, 3.3f };
 constexpr int kStackHeight = 10;
 constexpr int kMaxHeld = 80;   // coins in the deposit stacks ($2,000)
+constexpr int kToDeposit = 2;  // a flight's receiver when it is not a trader's pile
 constexpr float kAlarm = 1.6f;   // seconds of red flashing after a margin call
 
 // Sam's side mirrors yours through the middle of the island.
@@ -160,16 +161,18 @@ ExchangeScene::ExchangeScene()
     crate_ = loadModel("crate_voxel.glb", shader_);
     owed_ = loadModel("crate_owed.glb", shader_);
     vault_ = loadModel("vault.glb", shader_);
-    desk_ = loadModel("option_desk.glb", shader_);
-    exchange_ = loadModel("exchange.glb", shader_);
+    desks_[0] = loadModel("option_desk.glb", shader_);
+    desks_[1] = loadModel("option_desk_night.glb", shader_);
+    exchanges_[0] = loadModel("exchange.glb", shader_);
+    exchanges_[1] = loadModel("exchange_night.glb", shader_);
     const char* slips[] = { "ticket_call.glb", "ticket_put.glb", "ticket_sold_call.glb", "ticket_sold_put.glb" };
     for (int i = 0; i < 4; ++i) tickets_[i] = loadModel(slips[i], shader_);
 }
 
 ExchangeScene::~ExchangeScene()
 {
-    for (Model* model : { &floors_[0], &floors_[1], &markets_[0], &markets_[1], &coin_, &crate_, &owed_, &vault_, &desk_,
-                          &exchange_,
+    for (Model* model : { &floors_[0], &floors_[1], &markets_[0], &markets_[1], &coin_, &crate_, &owed_, &vault_, &desks_[0], &desks_[1],
+                          &exchanges_[0], &exchanges_[1],
                           &tickets_[0], &tickets_[1], &tickets_[2], &tickets_[3] })
     {
         UnloadModel(*model);
@@ -391,7 +394,7 @@ void ExchangeScene::onFutures(const FuturesNews& news)
         if (news.aside > 0)
         {
             flights_.push_back({ Item::Coin, coinSlot(kYou, mine + i), heldSlot(stacked - moved + i), delay, 0.9f,
-                                 -1, false, false, 0.0f, 2.5f });
+                                 kToDeposit, false, false, 0.0f, 2.5f });
         }
         else
         {
@@ -466,10 +469,12 @@ void ExchangeScene::draw3D(const Holdings (&traders)[2]) const
     DrawModel(floors_[theme_], { 0.0f, 0.0f, 0.0f }, 1.0f, WHITE);
     DrawModel(markets_[theme_], { 0.0f, 0.0f, 0.0f }, 1.0f, WHITE);
     DrawModel(vault_, kVault, 1.0f, WHITE);
-    DrawModel(desk_, kDesk, 1.0f, WHITE);
-    DrawModel(exchange_, kExchange, 1.0f, WHITE);
+    DrawModel(desks_[theme_], kDesk, 1.0f, WHITE);
+    DrawModel(exchanges_[theme_], kExchange, 1.0f, WHITE);
     const sim::Cents held = heldOf(traders[kYou]);
-    for (int i = 0; i < std::min(coinsFor(held), kMaxHeld); ++i) drawItem(Item::Coin, heldSlot(i), 0.0f);
+    // Coins still on their way to the deposit are not stacked yet.
+    const int stacked = std::min(coinsFor(held), kMaxHeld) - incoming(Item::Coin, kToDeposit);
+    for (int i = 0; i < stacked; ++i) drawItem(Item::Coin, heldSlot(i), 0.0f);
 
     // Your options, apart from any still on their way.
     const std::vector<Ticket>& tickets = traders[kYou].tickets;

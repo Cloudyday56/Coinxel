@@ -1,4 +1,4 @@
-# Manual tests (web app)
+# Manual tests
 
 Run `npm run dev` in `web/`, then work through any suite. Each one starts fresh.
 

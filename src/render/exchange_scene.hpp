@@ -116,7 +116,7 @@ private:
         Vector3 to;
         float delay;
         float duration;
-        int receiver;           // hidden from their pile until it lands
+        int receiver;           // whose pile (or the deposit) hides it until it lands
         bool viaMarket;         // false: it simply falls from above
         bool sparkle = false;   // part of a sale that made a profit
         float age = 0.0f;
@@ -144,8 +144,8 @@ private:
     Model crate_{};
     Model owed_{};             // outline of a borrowed share
     Model vault_{};            // where the lender keeps shares
-    Model desk_{};             // where options come from
-    Model exchange_{};         // where futures are settled
+    Model desks_[kThemes]{};    // where options come from
+    Model exchanges_[kThemes]{}; // where futures are settled
     Model tickets_[4]{};       // call, put, sold call, sold put
     std::vector<Flight> flights_;
     std::vector<Popup> popups_;
