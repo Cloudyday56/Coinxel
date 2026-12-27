@@ -7,7 +7,6 @@ import { optionName } from './options';
 const PAD = { left: 70, right: 12, top: 16, bottom: 26 };
 const GRAB_DISTANCE = 14; // pixels from the line that count as grabbing it
 const DRAG_START = 4; // pixels of movement before a press becomes a reshape
-const FUTURE = '#8e63d9'; // futures lines and dots
 const TOP_PRICE = 100_000_000; // $1,000,000, the same limit as the C++
 
 type Gesture =
@@ -251,7 +250,7 @@ export class Chart {
     if (me.shares !== 0) {
       const y = this.y(me.averageCost);
       this.line(ctx, PAD.left, y, width - PAD.right, y, '#ffa100', 2);
-      ctx.fillStyle = '#d98900';
+      ctx.fillStyle = colour('--average');
       const label = this.samsSide ? "Sam's average" : me.shares < 0 ? 'you sold at' : 'your average';
       ctx.fillText(label, width - PAD.right - 80, y - 9);
     }
@@ -305,10 +304,10 @@ export class Chart {
         const from = this.x(future.opened);
         const to = this.x(future.expiry);
         ctx.setLineDash([12, 4, 2, 4]);
-        this.line(ctx, from, y, to, y, FUTURE, 2);
+        this.line(ctx, from, y, to, y, colour('--future'), 2);
         ctx.setLineDash([]);
-        this.line(ctx, to, y - 9, to, y + 9, FUTURE, 3);
-        ctx.fillStyle = FUTURE;
+        this.line(ctx, to, y - 9, to, y + 9, colour('--future'), 3);
+        ctx.fillStyle = colour('--future');
         const text = `${future.sold ? 'sold' : 'bought'} ${futureName(future.quantity)}`;
         ctx.fillText(text, from + 6, y + 10 + stack(from, y));
       }
@@ -332,7 +331,7 @@ export class Chart {
       } else if (!event.applied) {
         this.dot(ctx, x, y, 6, '#9a9a9a');
       } else if (event.type === 'future' || event.type === 'closeFuture') {
-        if (!this.samsSide) this.dot(ctx, x, y, 5, FUTURE);
+        if (!this.samsSide) this.dot(ctx, x, y, 5, colour('--future'));
       } else if (event.type !== 'buy' && event.type !== 'sell') {
         if (!this.samsSide) this.dot(ctx, x, y, 5, event.call ? '#2f9e62' : '#d9555c');
       } else {
@@ -372,7 +371,7 @@ export class Chart {
         if (end.day > last) continue;
         const ex = this.x(end.day);
         const ey = this.y(state.prices[end.day]);
-        ctx.fillStyle = FUTURE;
+        ctx.fillStyle = colour('--future');
         ctx.beginPath();
         ctx.moveTo(ex, ey - 7);
         ctx.lineTo(ex + 7, ey);

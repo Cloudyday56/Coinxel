@@ -210,6 +210,17 @@ float ExchangeScene::mountainHeight(sim::Cents cash)
     return peakHeight(std::min(coinsFor(cash), kMaxCoins));
 }
 
+ExchangeScene::Stall ExchangeScene::stallAt(Ray ray)
+{
+    // A box round each stall, tall enough to take in its name tag.
+    const auto hits = [&](Vector3 at) {
+        return GetRayCollisionBox(ray, { { at.x - 1.3f, 0.0f, at.z - 0.6f }, { at.x + 1.3f, 3.4f, at.z + 0.6f } }).hit;
+    };
+    if (hits(kDesk)) return Stall::Options;
+    if (hits(kExchange)) return Stall::Futures;
+    return Stall::None;
+}
+
 void ExchangeScene::onTrade(const Trade& t)
 {
     const int seller = 1 - t.buyer;

@@ -56,6 +56,10 @@ public:
 
     static float mountainHeight(sim::Cents cash);   // how tall that much money stands
 
+    // The stalls that can be clicked, and which one a ray from the camera hits.
+    enum class Stall { None, Options, Futures };
+    static Stall stallAt(Ray ray);
+
     void onTrade(const Trade& trade);
     // The lender buying back everything a trader owes.
     struct ForcedCover

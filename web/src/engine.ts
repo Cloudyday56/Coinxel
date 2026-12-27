@@ -156,6 +156,7 @@ export interface Engine {
   endDrag(): void;
   paint(fromDay: number, fromCents: number, toDay: number, toCents: number): void;
   setTheme(theme: number): void;
+  stallAt(x: number, y: number): 'options' | 'futures' | '';
 }
 
 type Factory = (options: object) => Promise<Engine>;

@@ -27,8 +27,7 @@ export function futuresUi(engine: Engine, dates: string[]) {
   });
 
   function renderForm() {
-    $('isLong').setAttribute('aria-pressed', String(!sold));
-    $('isShort').setAttribute('aria-pressed', String(sold));
+    $('futureSide').setAttribute('aria-checked', String(sold));
     const { days, count } = terms();
     const quote = engine.quoteFuture(sold, days, count);
     $('futureGo').textContent = `${sold ? 'Sell' : 'Buy'} ${futureName(count)}`;
@@ -60,8 +59,7 @@ export function futuresUi(engine: Engine, dates: string[]) {
     return li;
   }
 
-  $('isLong').onclick = () => { sold = false; renderForm(); };
-  $('isShort').onclick = () => { sold = true; renderForm(); };
+  $('futureSide').onclick = () => { sold = !sold; renderForm(); };
   daysSelect.onchange = () => { renderForm(); daysSelect.blur(); };
   countInput.oninput = renderForm;
   $('futureGo').onclick = () => {

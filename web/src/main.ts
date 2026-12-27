@@ -386,6 +386,26 @@ async function start() {
   $('openOptions').onclick = () => showOptions(Boolean($('options').hidden));
   $('openFutures').onclick = () => showFutures(Boolean($('futures').hidden));
 
+  // The stalls in the 3D world work like their buttons. A drag turns the world
+  // instead, so only a press that stays put counts as a click.
+  const stage = $<HTMLCanvasElement>('canvas');
+  const stallButton = (e: PointerEvent) => {
+    const stall = engine.stallAt(e.offsetX, e.offsetY);
+    return stall ? $<HTMLButtonElement>(stall === 'options' ? 'openOptions' : 'openFutures') : null;
+  };
+  let pressed: { x: number; y: number } | null = null;
+  stage.addEventListener('pointerdown', (e) => {
+    pressed = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
+  });
+  stage.addEventListener('pointerup', (e) => {
+    if (pressed && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < 5) stallButton(e)?.click();
+    pressed = null;
+  });
+  stage.addEventListener('pointermove', (e) => {
+    const button = e.buttons === 0 ? stallButton(e) : null;
+    stage.style.cursor = button && !button.disabled ? 'pointer' : '';
+  });
+
   const applySettings = () => {
     const read = (id: string) => Math.max(0, Number($<HTMLInputElement>(id).value) || 0);
     engine.setSettings(Math.round(read('yourCash') * 100), Math.round(read('samCash') * 100),

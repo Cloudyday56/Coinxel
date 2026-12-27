@@ -53,7 +53,7 @@
       <button id="openFutures" class="teal" aria-expanded="false">Futures</button>
     </div>
     <p id="why" class="why"></p>
-    <p class="legend">1 coin = $25 · 1 crate = 1 share<br>Red frame = a share you owe · slip = option<br>Coins at the futures stall = deposit<br>Drag to orbit · wheel to zoom<br>1 / 2 / 3 to change view</p>
+    <p class="legend">1 coin = $25 · 1 crate = 1 share<br>Red frame = a share you owe · slip = option<br>Coins at the futures stall = deposit<br>Drag to orbit · wheel to zoom<br>Click a stall to open it<br>1 / 2 / 3 to change view</p>
   </section>
 
   <section class="card" id="world" hidden>
@@ -71,14 +71,7 @@
   </section>
 
   <section class="card" id="options" hidden>
-    <div class="row choice">
-      <button id="isCall">Call</button>
-      <button id="isPut">Put</button>
-    </div>
-    <div class="row choice">
-      <button id="isBuy">Buy one</button>
-      <button id="isSell">Sell one</button>
-    </div>
+    <div class="row"><button id="optionType" class="switch" role="switch" aria-label="Put instead of call"><span>Call</span><span>Put</span></button><button id="optionSide" class="switch" role="switch" aria-label="Sell instead of buy"><span>Buy</span><span>Sell</span></button></div>
     <p id="optionMeaning" class="legend"></p>
     <label class="field">Strike $ <span><button id="strikeNow" class="small tag">now</button>
       <input id="strike" type="number" min="1" step="1"></span></label>
@@ -91,10 +84,7 @@
   </section>
 
   <section class="card" id="futures" hidden>
-    <div class="row choice">
-      <button id="isLong">Buy</button>
-      <button id="isShort">Sell</button>
-    </div>
+    <div class="row"><button id="futureSide" class="switch" role="switch" aria-label="Sell instead of buy"><span>Buy</span><span>Sell</span></button></div>
     <p id="futureMeaning" class="legend"></p>
     <label class="field">Ends in
       <select id="futureDays"><option value="5">5 days</option><option value="10" selected>10 days</option><option value="20">20 days</option></select></label>

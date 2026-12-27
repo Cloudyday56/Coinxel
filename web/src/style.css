@@ -12,6 +12,8 @@
   --line: #ebe6f2;
   --edge: #d9d2e8;
   --field: white;
+  --future: #8e63d9;
+  --average: #d98900;
 }
 
 * { box-sizing: border-box; }
@@ -37,7 +39,8 @@ h1 { margin: 0 0 8px; font-size: 34px; font-weight: normal; }
 h2 { margin: 0 0 6px; font-size: 17px; font-weight: normal; }
 
 #trade { position: fixed; top: 14px; left: 14px; width: 290px; }
-#side { position: fixed; top: 14px; right: 14px; width: 300px; display: flex; flex-direction: column; gap: 10px; }
+/* 300px of panels plus 10px kept free for the scrollbar, so they never change width. */
+#side { position: fixed; top: 14px; right: 4px; width: 310px; scrollbar-gutter: stable; display: flex; flex-direction: column; gap: 10px; }
 #timeline { position: fixed; left: 14px; right: 14px; bottom: 14px; height: var(--dock); display: flex; flex-direction: column; }
 
 .row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
@@ -107,10 +110,11 @@ button small { display: block; font-size: 13px; opacity: 0.9; }
 #views button { min-width: 84px; }
 #views button[aria-pressed='true'] { --fill: #6e82c8; }
 .why { margin: 8px 0 0; min-height: 1.2em; font-size: 13px; color: var(--loss); }
-#account table { width: 100%; border-collapse: collapse; }
+#account table { width: 100%; border-collapse: collapse; font-size: 15px; }
+#account td:first-child { white-space: nowrap; }
 #account th { font-weight: normal; text-align: right; padding-bottom: 4px; }
 #account td { padding: 3px 0; }
-#account td + td { text-align: right; }
+#account td + td { text-align: right; padding-left: 10px; }
 #account tr.gap td { padding-top: 10px; }
 
 #world { position: fixed; top: 84px; left: 316px; width: 270px; max-height: calc(100vh - 100px); overflow-y: auto; z-index: 2; }
@@ -146,14 +150,18 @@ body:not(.ready) #canvas { visibility: hidden; }
 /* The Dark scene darkens the panels too. */
 body.dark {
   --ink: #eeeafc;
-  --muted: #a9a3c8;
-  --gain: #5fd98a;
-  --loss: #ff7b8b;
-  --card: rgba(34, 31, 62, 0.94);
-  --line: #3c3864;
-  --edge: #56508a;
-  --field: #2b2850;
+  --muted: #b5aed4;
+  --gain: #68de92;
+  --loss: #ff8a99;
+  --card: rgba(50, 43, 88, 0.95);
+  --line: #494079;
+  --edge: #665b9c;
+  --field: #2a244c;
+  --future: #b78cf5;
+  --average: #ffc45c;
 }
+
+body.dark .card { box-shadow: inset 0 0 0 1px #554a88, 0 6px 18px rgba(8, 6, 24, 0.35); }
 
 /* Options. */
 #side { max-height: calc(100vh - var(--dock) - 36px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
@@ -161,7 +169,21 @@ body.dark {
 #side > * { flex-shrink: 0; }
 #options { position: fixed; top: 84px; left: 316px; width: 270px; max-height: calc(100vh - var(--dock) - 112px); overflow-y: auto; z-index: 2; }
 #options .row:first-child { margin-top: 0; }
-.choice button[aria-pressed='true'] { --fill: #6e82c8; }
+/* A two-way switch: a sunken track whose knob slides under the chosen word. A click anywhere flips it. */
+.switch { position: relative; display: flex; padding: 2px; border: 2px solid var(--edge); border-radius: 999px; background: var(--field); box-shadow: none; }
+.switch::before {
+  content: '';
+  position: absolute;
+  inset: 2px auto 2px 2px;
+  width: calc(50% - 2px);
+  border-radius: 999px;
+  background: #6e82c8;
+  transition: transform 0.18s ease-out;
+}
+.switch[aria-checked='true']::before { transform: translateX(100%); }
+button.switch:active:enabled { transform: none; }
+.switch span { position: relative; flex: 1; padding: 4px 0; color: white; transition: color 0.18s; }
+.switch[aria-checked='true'] span:first-child, .switch[aria-checked='false'] span:last-child { color: var(--muted); }
 .field button.tag { flex: none; padding: 3px 8px; font-size: 13px; margin-right: 6px; }
 .field select { border: 2px solid var(--edge); background: var(--field); border-radius: 10px; padding: 4px 6px; color: var(--ink); font: inherit; }
 #holdingList { list-style: none; margin: 0; padding: 0; font-size: 14px; }

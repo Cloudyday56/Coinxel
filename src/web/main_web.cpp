@@ -482,6 +482,18 @@ void dragPrice(int day, double cents, int radius)
     studio::dragPrice(*world, day, static_cast<sim::Cents>(cents), radius);
 }
 
+// Which stall is at this point of the canvas: "options", "futures" or "".
+std::string stallAt(double x, double y)
+{
+    const Ray ray = GetScreenToWorldRay({ static_cast<float>(x), static_cast<float>(y) }, world->camera.camera());
+    switch (render::ExchangeScene::stallAt(ray))
+    {
+        case render::ExchangeScene::Stall::Options: return "options";
+        case render::ExchangeScene::Stall::Futures: return "futures";
+        default: return "";
+    }
+}
+
 }  // namespace
 
 // embind: makes these C++ functions callable from JavaScript.
@@ -517,6 +529,7 @@ EMSCRIPTEN_BINDINGS(coinxel)
     emscripten::function("dragPrice", &dragPrice);
     emscripten::function("endDrag", &endDrag);
     emscripten::function("setTheme", &setTheme);
+    emscripten::function("stallAt", &stallAt);
     emscripten::function("paint", &paint);
 }
 

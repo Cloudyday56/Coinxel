@@ -34,9 +34,8 @@ export function optionsUi(engine: Engine, dates: string[]) {
 
   function renderForm() {
     if (!ownStrike) strikeInput.value = String(Math.max(1, Math.round(state.price / 100)));
-    for (const [id, on] of [['isCall', call], ['isPut', !call], ['isBuy', !written], ['isSell', written]] as const) {
-      $(id).setAttribute('aria-pressed', String(on));
-    }
+    $('optionType').setAttribute('aria-checked', String(!call));
+    $('optionSide').setAttribute('aria-checked', String(written));
     const { strike, days, count } = terms();
     const quote = engine.quote(call, written, strike, days, count);
     $('optionGo').textContent = `${written ? 'Sell' : 'Buy'} ${count} ${call ? 'call' : 'put'}${count > 1 ? 's' : ''}`;
@@ -80,10 +79,8 @@ export function optionsUi(engine: Engine, dates: string[]) {
     return li;
   }
 
-  $('isCall').onclick = () => { call = true; renderForm(); };
-  $('isPut').onclick = () => { call = false; renderForm(); };
-  $('isBuy').onclick = () => { written = false; renderForm(); };
-  $('isSell').onclick = () => { written = true; renderForm(); };
+  $('optionType').onclick = () => { call = !call; renderForm(); };
+  $('optionSide').onclick = () => { written = !written; renderForm(); };
   strikeInput.oninput = () => { ownStrike = true; renderForm(); };
   $('strikeNow').onclick = () => { ownStrike = false; renderForm(); };
   daysSelect.onchange = () => { renderForm(); daysSelect.blur(); };

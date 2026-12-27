@@ -82,7 +82,7 @@ If the keys do nothing, click the 3D world first (the Shares box swallows them).
 - One option covers 1 share. A **call** pays you when the price is above its strike, a **put** when below.
 - The premium depends on today's price, the strike, the days left and the price jumpiness. It never looks ahead.
 - **Exercise** any day up to expiry, or **Sell** it back. If you leave a profitable one, it pays out by itself the day after.
-- **Sell one** writes an option: you get the premium and owe the payout. It needs margin, like a short.
+- Switching to **Sell** writes an option: you get the premium and owe the payout. It needs margin, like a short.
 
 In these suites, change the price only **5 or more days** after you bought, so the drag does not also move day 1.
 
@@ -107,7 +107,7 @@ In these suites, change the price only **5 or more days** after you bought, so t
 
 | # | Do | Expect |
 |---|----|--------|
-| 1 | Fresh start. **Options**: **Call**, **Sell one**, How many 21 | Grey: "Not enough cash behind you to sell that many" |
+| 1 | Fresh start. **Options**: **Call**, **Sell**, How many 21 | Grey: "Not enough cash behind you to sell that many" |
 | 2 | How many 10, **Sell 10 calls** | Cash $1,025.20, framed slips, margin call at $155.79 |
 | 3 | **Draw** a day before Jan 18 to well above the dashed line, then **Play** | Margin call: the options are bought back at a loss |
 
@@ -161,3 +161,13 @@ Continue from suite 15.
 | 1 | **→** 5 times, **↓** 4 times | Cash $366.40, "Jan 8 · margin call: 99 futures closed" |
 | 2 | **←** 5 times, then **Play** | Coins leave your pile each day. On Jan 8: red flash |
 | 3 | **Reset**, **World → Flat**, buy 99 futures again. **Draw**: click a later day far below $90 | Cash goes negative: a debt, from a deposit of $990 |
+
+## 17. Clicking the stalls
+
+| # | Do | Expect |
+|---|----|--------|
+| 1 | Hover over the options stall, then the futures stall | The cursor turns into a hand |
+| 2 | Click the options stall, then the futures stall | Each opens its panel; the other one closes |
+| 3 | Click the same stall again | Its panel closes |
+| 4 | Drag the world, starting on a stall | The world turns and no panel opens |
+| 5 | **Sam** view, click a stall | Nothing opens |
